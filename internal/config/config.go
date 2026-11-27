@@ -34,7 +34,11 @@ type Config struct {
 	HandshakeTimeout   time.Duration
 	IdleTimeout        time.Duration
 	ShutdownTimeout    time.Duration
-	DNSRefresh         time.Duration
+
+	DNSServers []string
+	DNSFamily  string
+	DNSHold    time.Duration
+	DNSStale   time.Duration
 
 	HAProxyBin string
 	RunDir     string
@@ -49,7 +53,9 @@ func Parse(args []string, getenv func(string) string, output io.Writer) (*Config
 		HandshakeTimeout:   5 * time.Second,
 		IdleTimeout:        2 * time.Minute,
 		ShutdownTimeout:    30 * time.Second,
-		DNSRefresh:         30 * time.Second,
+		DNSFamily:          "ipv4",
+		DNSHold:            10 * time.Second,
+		DNSStale:           time.Minute,
 	}
 	fs := flag.NewFlagSet("obsidian", flag.ContinueOnError)
 	fs.SetOutput(output)
@@ -73,7 +79,10 @@ func Parse(args []string, getenv func(string) string, output io.Writer) (*Config
 	fs.Var((*durationValue)(&c.HandshakeTimeout), "handshake-timeout", "Time a client has to send its handshake")
 	fs.Var((*durationValue)(&c.IdleTimeout), "idle-timeout", "Close connections without traffic for this long")
 	fs.Var((*durationValue)(&c.ShutdownTimeout), "shutdown-timeout", "Time open connections get to finish on shutdown")
-	fs.Var((*durationValue)(&c.DNSRefresh), "dns-refresh", "Interval for re-resolving backend hostnames")
+	fs.Var((*nameserverList)(&c.DNSServers), "dns-servers", "DNS servers (ip[:port], comma-separated) for backend names; default: /etc/resolv.conf")
+	fs.StringVar(&c.DNSFamily, "dns-family", c.DNSFamily, "Address family for backend names: ipv4 or ipv6")
+	fs.Var((*durationValue)(&c.DNSHold), "dns-hold", "How long a DNS answer for a backend name is cached")
+	fs.Var((*durationValue)(&c.DNSStale), "dns-stale", "How long the last DNS answer is still used while resolution fails")
 
 	fs.StringVar(&c.HAProxyBin, "haproxy-bin", "haproxy", "HAProxy executable")
 	fs.StringVar(&c.RunDir, "run-dir", "/run/obsidian", "Directory for the generated configuration and sockets")
@@ -104,6 +113,9 @@ func Parse(args []string, getenv func(string) string, output io.Writer) (*Config
 		return nil, err
 	}
 
+	if c.DNSFamily != "ipv4" && c.DNSFamily != "ipv6" {
+		return nil, fmt.Errorf("invalid dns-family %q, expected ipv4 or ipv6", c.DNSFamily)
+	}
 	if c.Port < 1 || c.Port > 65535 {
 		return nil, fmt.Errorf("invalid port %d", c.Port)
 	}
@@ -147,6 +159,28 @@ func (l *cidrList) Set(s string) error {
 			*l = append(*l, a.String())
 		} else {
 			return fmt.Errorf("invalid address or CIDR %q", part)
+		}
+	}
+	return nil
+}
+
+// nameserverList parses comma-separated "ip[:port]" (port 53 when missing).
+type nameserverList []string
+
+func (l *nameserverList) String() string { return strings.Join(*l, ",") }
+
+func (l *nameserverList) Set(s string) error {
+	for _, part := range strings.Split(s, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		if ap, err := netip.ParseAddrPort(part); err == nil {
+			*l = append(*l, ap.String())
+		} else if a, err := netip.ParseAddr(strings.Trim(part, "[]")); err == nil {
+			*l = append(*l, netip.AddrPortFrom(a, 53).String())
+		} else {
+			return fmt.Errorf("invalid DNS server %q, expected ip[:port]", part)
 		}
 	}
 	return nil

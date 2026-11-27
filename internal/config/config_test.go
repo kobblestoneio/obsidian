@@ -16,6 +16,7 @@ func TestParseEnvAndFlags(t *testing.T) {
 		"API_BINDING":     ":8080",
 		"CLIENTS_TO_DENY": "10.0.0.0/8, 192.168.1.5",
 		"IDLE_TIMEOUT":    "90s",
+		"DNS_SERVERS":     "10.96.0.10, [fd00::a]:5353",
 	}), io.Discard)
 	if err != nil {
 		t.Fatal(err)
@@ -32,6 +33,9 @@ func TestParseEnvAndFlags(t *testing.T) {
 	if !slices.Equal(c.ClientsToDeny, []string{"10.0.0.0/8", "192.168.1.5"}) {
 		t.Errorf("clients-to-deny = %v", c.ClientsToDeny)
 	}
+	if !slices.Equal(c.DNSServers, []string{"10.96.0.10:53", "[fd00::a]:5353"}) || c.DNSFamily != "ipv4" {
+		t.Errorf("dns-servers = %v, dns-family = %q", c.DNSServers, c.DNSFamily)
+	}
 }
 
 func TestParseRejectsInvalid(t *testing.T) {
@@ -39,6 +43,8 @@ func TestParseRejectsInvalid(t *testing.T) {
 		{"--mapping", "nohost"},
 		{"--trusted-proxies", "not-an-ip"},
 		{"--port", "0"},
+		{"--dns-servers", "dns.example"},
+		{"--dns-family", "any"},
 		{"extra"},
 	} {
 		if _, err := Parse(args, env(nil), io.Discard); err == nil {

@@ -53,12 +53,10 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 		Table:      table,
 		Files:      files,
 		Runtime:    runtime,
-		Resolver:   net.DefaultResolver,
-		Refresh:    cfg.DNSRefresh,
 		RetryDelay: time.Second,
 		Log:        log.With("component", "router"),
 	}
-	if err := syncer.WriteFiles(ctx); err != nil {
+	if err := syncer.WriteFiles(); err != nil {
 		return err
 	}
 	if err := haproxy.Check(ctx, cfg.HAProxyBin, files.Config()); err != nil {
@@ -118,6 +116,10 @@ func params(cfg *config.Config, files haproxy.Files) haproxy.Params {
 		ClientsToDeny:        cfg.ClientsToDeny,
 		ConnectionRateLimit:  cfg.ConnectionRateLimit,
 		MaxConnections:       cfg.MaxConnections,
+		DNSServers:           cfg.DNSServers,
+		DNSFamily:            cfg.DNSFamily,
+		DNSHold:              cfg.DNSHold,
+		DNSStale:             cfg.DNSStale,
 		DialTimeout:          cfg.BackendDialTimeout,
 		HandshakeTimeout:     cfg.HandshakeTimeout,
 		IdleTimeout:          cfg.IdleTimeout,

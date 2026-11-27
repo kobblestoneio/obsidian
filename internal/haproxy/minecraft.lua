@@ -135,3 +135,41 @@ core.register_action("minecraft_handshake", { "tcp-req" }, function(txn, timeout
     end
     return act.CONTINUE
 end, 1)
+
+-- Last good DNS answer per backend name. do-resolve only caches answers for "hold valid" and fails as soon
+-- as the DNS server does; these two actions keep routing to the last known address for up to the stale
+-- time instead. lua-load runs one Lua state for all threads, so the table is shared by every connection.
+local dns_cache = {} -- name -> { ip = string, at = ms of the last good answer, failed = ms of the last failure }
+
+-- Runs before do-resolve. Argument: hold time in milliseconds. After a failed lookup, connections use the
+-- stale answer directly for the hold time, so a DNS outage does not add a resolver timeout to each of them.
+core.register_action("minecraft_dns_before", { "tcp-req" }, function(txn, hold)
+    local entry = dns_cache[txn:get_var("txn.mc_name")]
+    if entry ~= nil and entry.failed ~= nil and now_ms() - entry.failed < tonumber(hold) then
+        txn:set_var("txn.mc_ip", entry.ip)
+        txn:set_var("txn.mc_dns_stale", true)
+    end
+    return act.CONTINUE
+end, 1)
+
+-- Runs after do-resolve. Argument: stale time in milliseconds.
+core.register_action("minecraft_dns_after", { "tcp-req" }, function(txn, stale)
+    local name = txn:get_var("txn.mc_name")
+    local now = now_ms()
+    if txn:get_var("txn.mc_ip") ~= nil then
+        dns_cache[name] = { ip = tostring(txn:get_var("txn.mc_ip")), at = now }
+        return act.CONTINUE
+    end
+    local entry = dns_cache[name]
+    if entry == nil then
+        return act.CONTINUE
+    end
+    if now - entry.at >= tonumber(stale) then
+        dns_cache[name] = nil
+        return act.CONTINUE
+    end
+    entry.failed = now
+    txn:set_var("txn.mc_ip", entry.ip)
+    txn:set_var("txn.mc_dns_stale", true)
+    return act.CONTINUE
+end, 1)

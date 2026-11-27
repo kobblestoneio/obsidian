@@ -42,6 +42,11 @@ type Params struct {
 	ConnectionRateLimit  int
 	MaxConnections       int
 
+	DNSServers []string // "ip:port"; empty uses the nameservers from /etc/resolv.conf
+	DNSFamily  string   // "ipv4" or "ipv6": the address family preferred for backend names
+	DNSHold    time.Duration
+	DNSStale   time.Duration
+
 	DialTimeout      time.Duration
 	HandshakeTimeout time.Duration
 	IdleTimeout      time.Duration

@@ -35,6 +35,11 @@ func startBackend(t *testing.T, name string) *backend {
 	if err != nil {
 		t.Fatal(err)
 	}
+	serveBackend(t, ln, name)
+	return &backend{name: name, addr: ln.Addr().String()}
+}
+
+func serveBackend(t *testing.T, ln net.Listener, name string) {
 	t.Cleanup(func() { ln.Close() })
 	go func() {
 		for {
@@ -51,7 +56,6 @@ func startBackend(t *testing.T, name string) *backend {
 			}()
 		}
 	}()
-	return &backend{name: name, addr: ln.Addr().String()}
 }
 
 func varint(v int) []byte {
@@ -109,7 +113,15 @@ func startRouter(t *testing.T, cfg *config.Config) *router {
 		}
 	}
 	cfg.ShutdownTimeout = time.Second
-	cfg.DNSRefresh = time.Minute
+	if cfg.DNSFamily == "" {
+		cfg.DNSFamily = "ipv4"
+	}
+	if cfg.DNSHold == 0 {
+		cfg.DNSHold = 10 * time.Second
+	}
+	if cfg.DNSStale == 0 {
+		cfg.DNSStale = time.Minute
+	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)

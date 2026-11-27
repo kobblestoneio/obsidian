@@ -19,6 +19,7 @@ func TestRenderConfig(t *testing.T) {
 		UseProxyProtocol: true, ClientsToDeny: []string{"192.168.0.0/16"}, ConnectionRateLimit: 20,
 		DialTimeout: 1500 * time.Millisecond, HandshakeTimeout: 5 * time.Second,
 		IdleTimeout: 2 * time.Minute, ShutdownTimeout: 30 * time.Second,
+		DNSServers: []string{"10.96.0.10:53"}, DNSFamily: "ipv4", DNSHold: 10 * time.Second, DNSStale: time.Minute,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -31,12 +32,17 @@ func TestRenderConfig(t *testing.T) {
 		"tcp-request session reject if { src 192.168.0.0/16 }",
 		"map_str(/run/o/routes.map)",
 		"server dynamic 0.0.0.0:0 send-proxy-v2",
+		"lua.minecraft_dns_before 10000 if { var(txn.mc_name) -m found }",
+		"do-resolve(txn.mc_ip,dns,ipv4) var(txn.mc_name) if { var(txn.mc_name) -m found } !{ var(txn.mc_dns_stale) -m found }",
+		"lua.minecraft_dns_after 60000 if",
+		"nameserver ns0 10.96.0.10:53",
+		"hold valid 10s",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("config is missing %q:\n%s", want, out)
 		}
 	}
-	for _, unwanted := range []string{"clients-to-allow", "reject unless { src", "frontend metrics", "maxconn"} {
+	for _, unwanted := range []string{"parse-resolv-conf", "clients-to-allow", "reject unless { src", "frontend metrics", "maxconn"} {
 		if strings.Contains(out, unwanted) {
 			t.Errorf("config unexpectedly contains %q", unwanted)
 		}

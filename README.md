@@ -14,12 +14,13 @@ handshake, and the Go wrapper only manages HAProxy.
  client ───► │ frontend minecraft                                                 │ ───► backend server
              │  1. PROXY header (optional), allow/deny, rate limit                │
              │  2. lua.minecraft_handshake: peek the handshake, set txn.mc_host   │
-             │  3. txn.mc_host ─map_str(routes.map)─► "10.0.0.5/25565"            │
-             │  4. set-dst / set-dst-port, server 0.0.0.0:0 connects there        │
+             │  3. txn.mc_host ─map_str(routes.map)─► "dns/mc.ns.svc.../25565"    │
+             │  4. do-resolve (cached), Lua fallback to the last good answer      │
+             │  5. set-dst / set-dst-port, server 0.0.0.0:0 connects there        │
              └──────────────────────────────▲─────────────────────────────────────┘
                                             │ runtime API: prepare/add/commit map
              ┌──────────────────────────────┴─────────────────────────────────────┐
-             │ obsidian (Go): REST API, flags/env, DNS resolution, supervision    │
+             │ obsidian (Go): REST API, flags/env, config, HAProxy supervision    │
              └────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -28,13 +29,21 @@ handshake, and the Go wrapper only manages HAProxy.
   split over several TCP segments, Forge `\0FML\0` markers, trailing dots and case, and pre-1.7 (`0xFE`) server
   list pings (which carry no hostname and go to the default route). Anything that is not a Minecraft handshake
   is rejected, as is a client that does not finish its handshake within `--handshake-timeout`.
-- **Routes are HAProxy maps, not backends.** `routes.map` maps hostname to `ip/port`; a single
+- **Routes are HAProxy maps, not backends.** `routes.map` maps hostname to `ip/<address>/<port>` or
+  `dns/<name>/<port>`; a single
   `server 0.0.0.0:0` connects to the destination set from the map. Route changes are atomic map swaps through
   the runtime API (`prepare map` / `add map @ver` / `commit map`). **Adding, changing or removing routes never
   reloads HAProxy**, so long-lived player connections are never left on old worker processes.
+- **Backend names are resolved by HAProxy**, per connection, with `do-resolve` and a `resolvers` section
+  (nameservers from `/etc/resolv.conf`, or `--dns-servers`). Answers are cached for `--dns-hold`, so address
+  changes are picked up within that time. `do-resolve` itself fails as soon as DNS does, so a small Lua cache
+  keeps using the last good answer for up to `--dns-stale` (DNS timeouts, SERVFAIL, NXDOMAIN), and remembers a
+  failure for `--dns-hold`, so during an outage only one connection per hold period waits for the resolver.
+  Connections that used a stale answer are logged with `dns_stale=1`.
+  HAProxy does not apply `search` domains: use fully qualified names (`mc.minecraft.svc.cluster.local`, as the
+  Kobblestone operator does) or Docker container names.
 - **The Go wrapper** renders `haproxy.cfg`, validates it (`haproxy -c`), runs HAProxy in master-worker mode,
-  resolves backend hostnames (HAProxy connects to addresses; names are re-resolved every `--dns-refresh`, and
-  the last known address is kept while DNS fails), and serves the REST API. On SIGTERM HAProxy gets a soft
+  validates routes and swaps the maps, and serves the REST API. On SIGTERM HAProxy gets a soft
   stop: it stops accepting and lets connections finish for up to `--shutdown-timeout`.
 
 ## mc-router compatibility
@@ -69,7 +78,10 @@ Every flag can also be set by environment variable: upper case, `-` replaced by 
 | `--handshake-timeout` | `5s` | |
 | `--idle-timeout` | `2m` | |
 | `--shutdown-timeout` | `30s` | |
-| `--dns-refresh` | `30s` | |
+| `--dns-servers` | `/etc/resolv.conf` | `ip[:port]`, comma-separated |
+| `--dns-family` | `ipv4` | `ipv4` or `ipv6`: address family for backend names |
+| `--dns-hold` | `10s` | how long a DNS answer is cached |
+| `--dns-stale` | `1m` | how long the last answer is still used while DNS fails |
 | `--haproxy-bin` / `--run-dir` | `haproxy` / `/run/obsidian` | |
 
 Not implemented yet: auto scale up/down (`scalingTarget`, `--auto-scale-*`), webhooks, Kubernetes and Docker

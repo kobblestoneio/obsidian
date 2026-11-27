@@ -12,7 +12,9 @@ Windows: unit tests run anywhere, end-to-end tests need Linux (`docker build --t
 - `cmd/obsidian`: entry point. `internal/app` wires everything (also used by the e2e tests in-process).
 - `internal/haproxy`: `minecraft.lua` (handshake parser, embedded), `haproxy.cfg.tmpl` (embedded), runtime API
   client (`ReplaceMap` = prepare/add/commit), process supervision.
-- `internal/router`: resolves backends to `ip/port` and swaps HAProxy's maps when the table or DNS changes.
+- `internal/router`: encodes backends as `ip/<addr>/<port>` or `dns/<name>/<port>` and swaps HAProxy's maps
+  when the table changes. It does no DNS: HAProxy resolves names per connection (`do-resolve`), with the Lua
+  fallback to the last good answer (`minecraft_dns_before/after`).
 - `internal/routes`: route table and host/backend validation. Hostnames are restricted to DNS characters, which
   is what keeps them safe inside runtime API commands; keep it that way.
 - `internal/api`: REST API, compatible with mc-router's routes endpoints. `internal/config`: flags + env.
@@ -24,5 +26,7 @@ Windows: unit tests run anywhere, end-to-end tests need Linux (`docker build --t
 - Route changes must not reload HAProxy (map swaps only). A reload leaves old workers alive for as long as
   players stay connected. Changes to `haproxy.cfg` itself currently need a restart.
 - The Lua script must never consume or modify client data; it only peeks and sets `txn.mc_*` variables.
+- `do-resolve` ignores the resolvers' `hold nx/timeout/other` settings (those apply to servers only); stale
+  answers come from the Lua cache. `e2e/dns_test.go` has a fake DNS server for testing this.
 - Flag names follow mc-router where the feature exists there; the Kobblestone operator passes them
   (`Controller/RouterController.cs` in the `kobblestone` repo).
