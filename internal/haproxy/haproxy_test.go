@@ -160,3 +160,19 @@ func TestExecBatchSplitsLongBatches(t *testing.T) {
 		t.Error("command with ';' accepted")
 	}
 }
+
+func TestParseConnections(t *testing.T) {
+	out := "# table: minecraft, type: string, size:100000, used:2\n" +
+		"0x55d0c0e8: key=survival.example.com use=2 exp=599998 shard=0 conn_cur=2\n" +
+		"0x55d0c1a0: key=@default use=0 exp=12000 shard=0 conn_cur=0\n\n"
+	got, err := parseConnections(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got["survival.example.com"] != 2 || got["@default"] != 0 {
+		t.Errorf("connections = %v", got)
+	}
+	if _, err := parseConnections("Unknown command.\n"); err == nil {
+		t.Error("unexpected response accepted")
+	}
+}

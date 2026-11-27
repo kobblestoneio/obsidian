@@ -1,0 +1,348 @@
+openapi: 3.1.0
+info:
+  title: obsidian API
+  version: v1
+  description: |
+    Manages the routes of obsidian, a Minecraft router built on HAProxy. Changes take effect for new
+    connections immediately; connected players stay on their server.
+
+    When obsidian runs with `--api-token` or `--api-token-file`, every endpoint except `/healthz` and this
+    document requires `Authorization: Bearer <token>`. If the token file cannot be read, requests are
+    rejected with `503` (`token_unavailable`).
+  license:
+    name: Apache-2.0
+    identifier: Apache-2.0
+servers:
+  - url: /
+security:
+  - bearerAuth: []
+  - {}
+tags:
+  - name: routes
+    description: Hostnames and the servers players are sent to.
+  - name: default route
+    description: The server for players whose hostname has no route.
+  - name: system
+    description: Health and this document.
+paths:
+  /api/v1/routes:
+    get:
+      tags: [routes]
+      summary: List all routes
+      operationId: listRoutes
+      responses:
+        "200":
+          description: All routes, sorted by hostname.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RouteList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    put:
+      tags: [routes]
+      summary: Replace all routes
+      description: |
+        Replaces the complete set of routes in one step: routes not in the request are removed. The request
+        is validated as a whole; if any route is invalid, nothing changes. Send `"routes": []` to remove
+        all routes.
+      operationId: replaceRoutes
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [routes]
+              properties:
+                routes:
+                  type: array
+                  items:
+                    $ref: "#/components/schemas/RouteInput"
+            example:
+              routes:
+                - hostname: survival.example.com
+                  backend: 10.0.0.5:25565
+                - hostname: creative.example.com
+                  backend: mc-creative.minecraft.svc.cluster.local
+      responses:
+        "200":
+          description: The routes after the change.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RouteList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /api/v1/routes/{hostname}:
+    parameters:
+      - name: hostname
+        in: path
+        required: true
+        description: Hostname players connect with. Matched case-insensitively; a trailing dot is ignored.
+        schema:
+          type: string
+        example: survival.example.com
+    get:
+      tags: [routes]
+      summary: Get a route
+      operationId: getRoute
+      responses:
+        "200":
+          description: The route.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Route"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    put:
+      tags: [routes]
+      summary: Create or replace a route
+      operationId: putRoute
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [backend]
+              properties:
+                hostname:
+                  type: string
+                  description: Optional; must match the path.
+                backend:
+                  $ref: "#/components/schemas/Backend"
+            example:
+              backend: 10.0.0.5:25565
+      responses:
+        "200":
+          description: The route was replaced.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Route"
+        "201":
+          description: The route was created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Route"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    delete:
+      tags: [routes]
+      summary: Remove a route
+      operationId: deleteRoute
+      responses:
+        "204":
+          description: The route was removed.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/default-route:
+    get:
+      tags: [default route]
+      summary: Get the default route
+      description: The default route receives players whose hostname has no route.
+      operationId: getDefaultRoute
+      responses:
+        "200":
+          description: The default route.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DefaultRoute"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    put:
+      tags: [default route]
+      summary: Set the default route
+      operationId: putDefaultRoute
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [backend]
+              properties:
+                backend:
+                  $ref: "#/components/schemas/Backend"
+            example:
+              backend: lobby.minecraft.svc.cluster.local
+      responses:
+        "200":
+          description: The default route was replaced.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DefaultRoute"
+        "201":
+          description: The default route was created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DefaultRoute"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    delete:
+      tags: [default route]
+      summary: Remove the default route
+      operationId: deleteDefaultRoute
+      responses:
+        "204":
+          description: The default route was removed.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/openapi.yaml:
+    get:
+      tags: [system]
+      summary: This document
+      operationId: getOpenAPI
+      security: []
+      responses:
+        "200":
+          description: The OpenAPI document.
+          content:
+            application/yaml: {}
+  /healthz:
+    get:
+      tags: [system]
+      summary: Readiness
+      description: "`200` when obsidian routes players, `503` while it is starting."
+      operationId: health
+      security: []
+      responses:
+        "200":
+          description: Ready.
+          content:
+            text/plain: {}
+        "503":
+          description: Starting.
+          content:
+            text/plain: {}
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+  schemas:
+    Backend:
+      type: string
+      description: |
+        Server to route to, `host[:port]`. The host is an IP address or a fully qualified DNS name; the port
+        defaults to 25565.
+      example: mc-survival.minecraft.svc.cluster.local:25565
+    RouteInput:
+      type: object
+      required: [hostname, backend]
+      properties:
+        hostname:
+          type: string
+          example: survival.example.com
+        backend:
+          $ref: "#/components/schemas/Backend"
+    Route:
+      type: object
+      required: [hostname, backend, status]
+      properties:
+        hostname:
+          type: string
+          description: Normalized hostname (lowercase, without a trailing dot).
+          example: survival.example.com
+        backend:
+          $ref: "#/components/schemas/Backend"
+        status:
+          $ref: "#/components/schemas/RouteStatus"
+    DefaultRoute:
+      type: object
+      required: [backend, status]
+      properties:
+        backend:
+          $ref: "#/components/schemas/Backend"
+        status:
+          $ref: "#/components/schemas/RouteStatus"
+    RouteStatus:
+      type: object
+      description: Read-only; ignored in requests.
+      required: [applied, connections]
+      properties:
+        applied:
+          type: boolean
+          description: Whether HAProxy already routes new connections to this backend.
+        connections:
+          type: [integer, "null"]
+          description: Open connections through this route; `null` when HAProxy could not be asked.
+          example: 3
+    RouteList:
+      type: object
+      required: [routes]
+      properties:
+        routes:
+          type: array
+          items:
+            $ref: "#/components/schemas/Route"
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              enum:
+                - invalid_request
+                - invalid_hostname
+                - invalid_backend
+                - duplicate_hostname
+                - hostname_mismatch
+                - not_found
+                - unauthorized
+                - token_unavailable
+                - internal
+            message:
+              type: string
+              description: Human-readable explanation.
+  responses:
+    BadRequest:
+      description: Invalid request.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error:
+              code: invalid_backend
+              message: 'invalid backend "mc:0": port must be 1-65535'
+    Unauthorized:
+      description: Missing or invalid bearer token.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    NotFound:
+      description: Not found.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"

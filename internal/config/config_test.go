@@ -51,6 +51,7 @@ func TestParseRejectsInvalid(t *testing.T) {
 		{"--port", "0"},
 		{"--max-connections", "0"},
 		{"--threads", "-1"},
+		{"--api-token", "a", "--api-token-file", "/run/secrets/token"},
 		{"--dns-servers", "dns.example"},
 		{"--dns-family", "any"},
 		{"extra"},

@@ -14,6 +14,12 @@ import (
 // DefaultPort is used for backends without a port.
 const DefaultPort = "25565"
 
+// Validation errors; returned errors wrap one of these.
+var (
+	ErrInvalidHost    = errors.New("invalid hostname")
+	ErrInvalidBackend = errors.New("invalid backend")
+)
+
 // Table is a concurrency-safe route table. Changed() fires after every modification.
 type Table struct {
 	mu       sync.RWMutex
@@ -89,6 +95,50 @@ func (t *Table) SetDefault(backend string) error {
 	return nil
 }
 
+// Get returns the backend for host.
+func (t *Table) Get(host string) (string, bool) {
+	h, err := NormalizeHost(host)
+	if err != nil {
+		return "", false
+	}
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	b, ok := t.routes[h]
+	return b, ok
+}
+
+// ReplaceAll replaces all routes in one step. Every route is validated first: on any error nothing
+// changes. Hostnames that are equal after normalization are an error.
+func (t *Table) ReplaceAll(routes map[string]string) error {
+	next := make(map[string]string, len(routes))
+	for host, backend := range routes {
+		h, err := NormalizeHost(host)
+		if err != nil {
+			return err
+		}
+		b, err := NormalizeBackend(backend)
+		if err != nil {
+			return err
+		}
+		if _, dup := next[h]; dup {
+			return &DuplicateHostError{Host: h}
+		}
+		next[h] = b
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if !maps.Equal(t.routes, next) {
+		t.routes = next
+		t.notify()
+	}
+	return nil
+}
+
+// DuplicateHostError reports two routes for the same hostname.
+type DuplicateHostError struct{ Host string }
+
+func (e *DuplicateHostError) Error() string { return fmt.Sprintf("duplicate hostname %q", e.Host) }
+
 // Snapshot returns a copy of the routes and the default backend.
 func (t *Table) Snapshot() (map[string]string, string) {
 	t.mu.RLock()
@@ -101,11 +151,11 @@ func (t *Table) Snapshot() (map[string]string, string) {
 func NormalizeHost(host string) (string, error) {
 	h := strings.TrimRight(strings.ToLower(strings.TrimSpace(host)), ".")
 	if h == "" || len(h) > 253 {
-		return "", fmt.Errorf("invalid hostname %q", host)
+		return "", fmt.Errorf("%w %q", ErrInvalidHost, host)
 	}
 	for _, c := range h {
 		if !isHostChar(c) {
-			return "", fmt.Errorf("invalid hostname %q", host)
+			return "", fmt.Errorf("%w %q", ErrInvalidHost, host)
 		}
 	}
 	return h, nil
@@ -115,7 +165,7 @@ func NormalizeHost(host string) (string, error) {
 func NormalizeBackend(backend string) (string, error) {
 	b := strings.TrimSpace(backend)
 	if b == "" {
-		return "", errors.New("empty backend")
+		return "", fmt.Errorf("%w: empty", ErrInvalidBackend)
 	}
 	host, port, err := net.SplitHostPort(b)
 	if err != nil {
@@ -123,17 +173,17 @@ func NormalizeBackend(backend string) (string, error) {
 		host, port = strings.Trim(b, "[]"), DefaultPort
 	}
 	if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
-		return "", fmt.Errorf("invalid port in backend %q", backend)
+		return "", fmt.Errorf("%w %q: port must be 1-65535", ErrInvalidBackend, backend)
 	}
 	if ip := net.ParseIP(host); ip != nil {
 		return net.JoinHostPort(ip.String(), port), nil
 	}
 	if host == "" {
-		return "", fmt.Errorf("invalid backend %q", backend)
+		return "", fmt.Errorf("%w %q", ErrInvalidBackend, backend)
 	}
 	for _, c := range host {
 		if !isHostChar(c) && !(c >= 'A' && c <= 'Z') {
-			return "", fmt.Errorf("invalid backend %q", backend)
+			return "", fmt.Errorf("%w %q", ErrInvalidBackend, backend)
 		}
 	}
 	return net.JoinHostPort(host, port), nil

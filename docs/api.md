@@ -1,52 +1,176 @@
 # REST API
 
-The REST API manages routes while obsidian runs. Enable it with `--api-binding`, for example `--api-binding :8080`.
-It has no authentication, so do not expose it publicly.
+The REST API manages routes while obsidian runs. Enable it with `--api-binding`, for example `--api-binding :8080`,
+and read [Security](#security) before making it reachable.
 
-Changes take effect for new connections within milliseconds. Players who are already connected stay on
-their server.
+Changes take effect for new connections immediately. Players who are already connected stay on their server.
+
+obsidian serves two APIs on the same address and the same routes:
+
+- the **native API** under `/api/v1`, described here, and
+- endpoints **compatible with mc-router** (`/routes`, `/defaultRoute`), for tools written for mc-router. See
+  [below](#compatibility-with-mc-router).
+
+The full specification is an OpenAPI document, served at `/api/v1/openapi.yaml`
+([source](../internal/api/openapi.yaml)).
+
+## Security
+
+Whoever can use the API decides which server players are sent to. The API serves plain HTTP and is meant for
+a trusted network. Never expose it to the internet.
+
+### Restrict who can reach it
+
+Limiting which clients can connect to the API port is the main protection:
+
+- If only a process on the same machine or in the same pod uses the API, bind it to the loopback interface:
+  `--api-binding 127.0.0.1:8080`.
+- In Kubernetes, allow the API port only for the clients that manage routes, with a `NetworkPolicy`. For
+  example, players reach port 25565 from anywhere, and only pods in the namespace `route-manager` reach the
+  API:
+
+  ```yaml
+  apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    name: obsidian
+  spec:
+    podSelector:
+      matchLabels:
+        app: obsidian
+    policyTypes: [Ingress]
+    ingress:
+      - ports:
+          - port: 25565
+      - from:
+          - namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: route-manager
+        ports:
+          - port: 8080
+  ```
+
+  Add the metrics port (`--metrics-binding`) for your Prometheus if you use it.
+
+### Token
+
+A token adds a second layer: clients that can reach the port still need it. Every request except `/healthz`
+and the OpenAPI document then has to send it:
+
+```sh
+curl -H "Authorization: Bearer $TOKEN" localhost:8080/api/v1/routes
+```
+
+- `--api-token-file` reads the token from a file, for example a mounted Kubernetes Secret, and picks up a
+  changed file without a restart. If the file cannot be read, requests are rejected (`503`,
+  `token_unavailable`) instead of being let through.
+- `--api-token` sets it directly. Command line flags are visible in process lists and pod specs, so prefer
+  the file or the environment variable `API_TOKEN` from a Secret.
+
+Over plain HTTP the token is not encrypted: anyone who can read the traffic between the client and obsidian
+can read it too. It protects against clients that can reach the port, not against ones that can watch the
+network.
+
+The token also applies to the mc-router endpoints, and mc-router clients do not send one. When you use
+them, leave the token unset and rely on restricting network access.
 
 ## Routes
+
+A route sends players who connect with a hostname to a backend:
+
+```json
+{
+  "hostname": "survival.example.com",
+  "backend": "mc-survival.minecraft.svc.cluster.local:25565",
+  "status": { "applied": true, "connections": 3 }
+}
+```
+
+- `hostname` is matched case-insensitively; a trailing dot is ignored.
+- `backend` is `host[:port]`: an IP address or a fully qualified DNS name. The port defaults to 25565.
+- `status` is read-only:
+  - `applied` is `true` once HAProxy routes new connections to this backend. The response to a change
+    usually still shows `false`: obsidian answers before HAProxy has picked the change up, which takes
+    milliseconds;
+  - `connections` is the number of players connected through the route right now. It is `null` if HAProxy
+    could not be asked.
 
 ### List routes
 
 ```sh
-curl localhost:8080/routes
+curl localhost:8080/api/v1/routes
 ```
 
-```json
-{"survival.example.com": {"backend": "10.0.0.5:25565", "scalingTarget": ""}}
-```
+Returns `{"routes": [...]}`, sorted by hostname.
 
-`scalingTarget` exists for compatibility with mc-router and is always empty.
-
-### Add or change a route
+### Get a route
 
 ```sh
-curl -X POST localhost:8080/routes \
-  -d '{"serverAddress": "survival.example.com", "backend": "10.0.0.5:25565"}'
+curl localhost:8080/api/v1/routes/survival.example.com
 ```
 
-Returns `201 Created`, or `400` for an invalid hostname or backend. Posting an existing hostname replaces its
-backend. The port of the backend defaults to 25565.
+Returns the route, or `404`.
+
+### Create or replace a route
+
+```sh
+curl -X PUT localhost:8080/api/v1/routes/survival.example.com -d '{"backend": "10.0.0.5:25565"}'
+```
+
+Returns the route with `201` if it was created, or `200` if it replaced an existing one.
 
 ### Remove a route
 
 ```sh
-curl -X DELETE localhost:8080/routes/survival.example.com
+curl -X DELETE localhost:8080/api/v1/routes/survival.example.com
 ```
 
-Returns `200`, or `404` if there is no such route.
+Returns `204`, or `404` if there is no such route.
+
+### Replace all routes
+
+```sh
+curl -X PUT localhost:8080/api/v1/routes -d '{"routes": [
+  {"hostname": "survival.example.com", "backend": "10.0.0.5:25565"},
+  {"hostname": "creative.example.com", "backend": "10.0.0.6:25565"}
+]}'
+```
+
+Sets the complete list of routes in one step: routes not in the request are removed. This suits tools that
+know the full set of routes, such as an operator. The request is checked as a whole: if any route is
+invalid, nothing changes. `{"routes": []}` removes all routes. Returns the new list.
 
 ## Default route
 
-The default route receives players whose hostname has no route.
+The default route receives players whose hostname has no route. Without one, those connections are closed.
 
 ```sh
-curl localhost:8080/defaultRoute                                     # {"backend": "..."}
-curl -X POST localhost:8080/defaultRoute -d '{"backend": "10.0.0.7"}'  # set
-curl -X POST localhost:8080/defaultRoute -d '{"backend": ""}'          # remove
+curl localhost:8080/api/v1/default-route                                     # get (404 if none)
+curl -X PUT localhost:8080/api/v1/default-route -d '{"backend": "10.0.0.7"}'  # set
+curl -X DELETE localhost:8080/api/v1/default-route                           # remove
 ```
+
+It has the same `status` as a route; `connections` counts all players who reached it, whatever hostname
+they used.
+
+## Errors
+
+Errors are JSON with a machine-readable code:
+
+```json
+{ "error": { "code": "invalid_backend", "message": "invalid backend \"mc:0\": port must be 1-65535" } }
+```
+
+| Code | Status | Meaning |
+|---|---|---|
+| `invalid_request` | 400 | The body is not valid JSON, or a required field is missing |
+| `invalid_hostname` | 400 | The hostname is not a valid DNS name |
+| `invalid_backend` | 400 | The backend is not a valid `host[:port]` |
+| `duplicate_hostname` | 400 | A list contains the same hostname twice |
+| `hostname_mismatch` | 400 | The hostname in the body differs from the one in the path |
+| `not_found` | 404 | The route or endpoint does not exist |
+| `unauthorized` | 401 | The bearer token is missing or wrong |
+| `token_unavailable` | 503 | obsidian cannot read its token file; no request is allowed until it can |
 
 ## Health
 
@@ -54,8 +178,19 @@ curl -X POST localhost:8080/defaultRoute -d '{"backend": ""}'          # remove
 
 ## Compatibility with mc-router
 
-The routes endpoints, their request and response bodies, and the command line flags match
-[mc-router](https://github.com/itzg/mc-router), so tools that manage mc-router can manage obsidian.
+The endpoints below, their request and response bodies, and the command line flags match
+[mc-router](https://github.com/itzg/mc-router), so tools that manage mc-router can manage obsidian. They are
+on by default; `--mc-router-api=false` turns them off.
+
+| Endpoint | Body | Response |
+|---|---|---|
+| `GET /routes` | | `{"<hostname>": {"backend": "...", "scalingTarget": ""}}` |
+| `POST /routes` | `{"serverAddress": "...", "backend": "..."}` | `201` |
+| `DELETE /routes/{serverAddress}` | | `200`, or `404` |
+| `GET /defaultRoute` | | `{"backend": "..."}` |
+| `POST /defaultRoute` | `{"backend": "..."}` (empty removes it) | `200` |
+
+Errors on these endpoints are plain text, as with mc-router. `scalingTarget` is always empty.
 
 Not supported yet: automatic scaling of backends (`scalingTarget`, `--auto-scale-*`), webhooks, Kubernetes and
 Docker service discovery, and wildcard routes.

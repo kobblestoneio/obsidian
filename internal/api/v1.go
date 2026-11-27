@@ -1,0 +1,270 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/kobblestoneio/obsidian/internal/haproxy"
+	"github.com/kobblestoneio/obsidian/internal/router"
+	"github.com/kobblestoneio/obsidian/internal/routes"
+)
+
+// Route is a route of the native API.
+type Route struct {
+	Hostname string       `json:"hostname"`
+	Backend  string       `json:"backend"`
+	Status   *RouteStatus `json:"status,omitempty"`
+}
+
+// RouteStatus is the read-only state of a route; ignored in requests.
+type RouteStatus struct {
+	// Applied reports whether HAProxy routes new connections to this backend yet.
+	Applied bool `json:"applied"`
+	// Connections is the number of open connections through the route; null when HAProxy could not be asked.
+	Connections *int `json:"connections"`
+}
+
+// DefaultRoute is the backend for hostnames without a route.
+type DefaultRoute struct {
+	Backend string       `json:"backend"`
+	Status  *RouteStatus `json:"status,omitempty"`
+}
+
+// RouteList is the body of GET and PUT /api/v1/routes.
+type RouteList struct {
+	Routes []Route `json:"routes"`
+}
+
+type routeInput struct {
+	Hostname string `json:"hostname"`
+	Backend  string `json:"backend"`
+}
+
+type v1 struct {
+	table  *routes.Table
+	status Status
+}
+
+func registerV1(mux *http.ServeMux, o Options) {
+	a := &v1{table: o.Table, status: o.Status}
+	mux.HandleFunc("GET /api/v1/routes", a.listRoutes)
+	mux.HandleFunc("PUT /api/v1/routes", a.replaceRoutes)
+	mux.HandleFunc("GET /api/v1/routes/{hostname}", a.getRoute)
+	mux.HandleFunc("PUT /api/v1/routes/{hostname}", a.putRoute)
+	mux.HandleFunc("DELETE /api/v1/routes/{hostname}", a.deleteRoute)
+	mux.HandleFunc("GET /api/v1/default-route", a.getDefault)
+	mux.HandleFunc("PUT /api/v1/default-route", a.putDefault)
+	mux.HandleFunc("DELETE /api/v1/default-route", a.deleteDefault)
+	mux.HandleFunc("/api/v1/", func(w http.ResponseWriter, r *http.Request) {
+		writeError(w, http.StatusNotFound, "not_found", "no such endpoint: "+r.Method+" "+r.URL.Path)
+	})
+}
+
+// statusView snapshots what HAProxy holds and its connection counts, for building route statuses.
+type statusView struct {
+	applied     map[string]string
+	fallback    string
+	known       bool
+	connections map[string]int // nil when unavailable
+}
+
+func (a *v1) view(ctx context.Context) statusView {
+	var v statusView
+	v.applied, v.fallback, v.known = a.status.Applied()
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	if c, err := a.status.Connections(ctx); err == nil {
+		v.connections = c
+	}
+	return v
+}
+
+func (v statusView) route(host, backend string) *RouteStatus {
+	return &RouteStatus{
+		Applied:     v.known && v.applied[host] == router.Encode(backend),
+		Connections: v.count(host),
+	}
+}
+
+func (v statusView) defaultRoute(backend string) *RouteStatus {
+	return &RouteStatus{
+		Applied:     v.known && v.fallback == router.Encode(backend),
+		Connections: v.count(haproxy.DefaultRouteKey),
+	}
+}
+
+func (v statusView) count(key string) *int {
+	if v.connections == nil {
+		return nil
+	}
+	n := v.connections[key]
+	return &n
+}
+
+func (a *v1) listRoutes(w http.ResponseWriter, r *http.Request) {
+	all, _ := a.table.Snapshot()
+	v := a.view(r.Context())
+	list := RouteList{Routes: make([]Route, 0, len(all))}
+	for host, backend := range all {
+		list.Routes = append(list.Routes, Route{Hostname: host, Backend: backend, Status: v.route(host, backend)})
+	}
+	slices.SortFunc(list.Routes, func(x, y Route) int { return strings.Compare(x.Hostname, y.Hostname) })
+	writeJSON(w, http.StatusOK, list)
+}
+
+func (a *v1) replaceRoutes(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Routes []routeInput `json:"routes"`
+	}
+	if err := readJSON(w, r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", "invalid JSON: "+err.Error())
+		return
+	}
+	if req.Routes == nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", `missing "routes"; send "routes": [] to remove all routes`)
+		return
+	}
+	next := make(map[string]string, len(req.Routes))
+	for _, rt := range req.Routes {
+		host, err := routes.NormalizeHost(rt.Hostname)
+		if err != nil {
+			writeTableError(w, err)
+			return
+		}
+		if _, dup := next[host]; dup {
+			writeTableError(w, &routes.DuplicateHostError{Host: host})
+			return
+		}
+		next[host] = rt.Backend
+	}
+	if err := a.table.ReplaceAll(next); err != nil {
+		writeTableError(w, err)
+		return
+	}
+	a.listRoutes(w, r)
+}
+
+func (a *v1) getRoute(w http.ResponseWriter, r *http.Request) {
+	host, ok := a.hostname(w, r)
+	if !ok {
+		return
+	}
+	backend, found := a.table.Get(host)
+	if !found {
+		writeError(w, http.StatusNotFound, "not_found", "no route for "+host)
+		return
+	}
+	writeJSON(w, http.StatusOK, Route{Hostname: host, Backend: backend, Status: a.view(r.Context()).route(host, backend)})
+}
+
+func (a *v1) putRoute(w http.ResponseWriter, r *http.Request) {
+	host, ok := a.hostname(w, r)
+	if !ok {
+		return
+	}
+	var req routeInput
+	if err := readJSON(w, r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", "invalid JSON: "+err.Error())
+		return
+	}
+	if req.Hostname != "" {
+		if h, err := routes.NormalizeHost(req.Hostname); err != nil || h != host {
+			writeError(w, http.StatusBadRequest, "hostname_mismatch", "hostname in the body differs from the path; it can be left out")
+			return
+		}
+	}
+	_, existed := a.table.Get(host)
+	if err := a.table.Set(host, req.Backend); err != nil {
+		writeTableError(w, err)
+		return
+	}
+	backend, _ := a.table.Get(host)
+	status := http.StatusOK
+	if !existed {
+		status = http.StatusCreated
+	}
+	writeJSON(w, status, Route{Hostname: host, Backend: backend, Status: a.view(r.Context()).route(host, backend)})
+}
+
+func (a *v1) deleteRoute(w http.ResponseWriter, r *http.Request) {
+	host, ok := a.hostname(w, r)
+	if !ok {
+		return
+	}
+	if !a.table.Delete(host) {
+		writeError(w, http.StatusNotFound, "not_found", "no route for "+host)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (a *v1) getDefault(w http.ResponseWriter, r *http.Request) {
+	_, fallback := a.table.Snapshot()
+	if fallback == "" {
+		writeError(w, http.StatusNotFound, "not_found", "no default route")
+		return
+	}
+	writeJSON(w, http.StatusOK, DefaultRoute{Backend: fallback, Status: a.view(r.Context()).defaultRoute(fallback)})
+}
+
+func (a *v1) putDefault(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Backend string `json:"backend"`
+	}
+	if err := readJSON(w, r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", "invalid JSON: "+err.Error())
+		return
+	}
+	if req.Backend == "" {
+		writeError(w, http.StatusBadRequest, "invalid_backend", "backend is required; use DELETE to remove the default route")
+		return
+	}
+	_, before := a.table.Snapshot()
+	if err := a.table.SetDefault(req.Backend); err != nil {
+		writeTableError(w, err)
+		return
+	}
+	_, fallback := a.table.Snapshot()
+	status := http.StatusOK
+	if before == "" {
+		status = http.StatusCreated
+	}
+	writeJSON(w, status, DefaultRoute{Backend: fallback, Status: a.view(r.Context()).defaultRoute(fallback)})
+}
+
+func (a *v1) deleteDefault(w http.ResponseWriter, r *http.Request) {
+	if _, fallback := a.table.Snapshot(); fallback == "" {
+		writeError(w, http.StatusNotFound, "not_found", "no default route")
+		return
+	}
+	_ = a.table.SetDefault("")
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// hostname reads and normalizes the {hostname} path value.
+func (a *v1) hostname(w http.ResponseWriter, r *http.Request) (string, bool) {
+	host, err := routes.NormalizeHost(r.PathValue("hostname"))
+	if err != nil {
+		writeTableError(w, err)
+		return "", false
+	}
+	return host, true
+}
+
+func writeTableError(w http.ResponseWriter, err error) {
+	var dup *routes.DuplicateHostError
+	switch {
+	case errors.As(err, &dup):
+		writeError(w, http.StatusBadRequest, "duplicate_hostname", err.Error())
+	case errors.Is(err, routes.ErrInvalidHost):
+		writeError(w, http.StatusBadRequest, "invalid_hostname", err.Error())
+	case errors.Is(err, routes.ErrInvalidBackend):
+		writeError(w, http.StatusBadRequest, "invalid_backend", err.Error())
+	default:
+		writeError(w, http.StatusInternalServerError, "internal", err.Error())
+	}
+}

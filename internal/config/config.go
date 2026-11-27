@@ -17,6 +17,9 @@ import (
 type Config struct {
 	Port           int
 	APIBinding     string
+	APIToken       string
+	APITokenFile   string
+	MCRouterAPI    bool
 	MetricsBinding string
 
 	Mapping map[string]string
@@ -63,6 +66,9 @@ func Parse(args []string, getenv func(string) string, output io.Writer) (*Config
 
 	fs.IntVar(&c.Port, "port", 25565, "Port to accept Minecraft connections on")
 	fs.StringVar(&c.APIBinding, "api-binding", "", "Address for the REST API, e.g. :8080 (disabled when empty)")
+	fs.StringVar(&c.APIToken, "api-token", "", "Bearer token required by the REST API (no authentication when empty)")
+	fs.StringVar(&c.APITokenFile, "api-token-file", "", "File with the bearer token, reread when it changes (e.g. a mounted Secret)")
+	fs.BoolVar(&c.MCRouterAPI, "mc-router-api", true, "Serve the mc-router compatible endpoints (/routes, /defaultRoute)")
 	fs.StringVar(&c.MetricsBinding, "metrics-binding", "", "Address for HAProxy's Prometheus exporter at /metrics, e.g. :8404 (disabled when empty)")
 
 	fs.Var(mappingValue(c.Mapping), "mapping", "Routes as host=backend, separated by commas or newlines")
@@ -119,6 +125,9 @@ func Parse(args []string, getenv func(string) string, output io.Writer) (*Config
 
 	if c.DNSFamily != "ipv4" && c.DNSFamily != "ipv6" {
 		return nil, fmt.Errorf("invalid dns-family %q, expected ipv4 or ipv6", c.DNSFamily)
+	}
+	if c.APIToken != "" && c.APITokenFile != "" {
+		return nil, errors.New("set either api-token or api-token-file, not both")
 	}
 	if c.Threads < 0 {
 		return nil, fmt.Errorf("invalid threads %d", c.Threads)

@@ -106,6 +106,7 @@ func startRouter(t *testing.T, cfg *config.Config) *router {
 	t.Helper()
 	cfg.Port = freePort(t)
 	cfg.APIBinding = fmt.Sprintf("127.0.0.1:%d", freePort(t))
+	cfg.MCRouterAPI = true // the older tests use the mc-router endpoints
 	cfg.RunDir = t.TempDir()
 	if cfg.HAProxyBin == "" {
 		cfg.HAProxyBin = "haproxy"

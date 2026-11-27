@@ -1,102 +1,115 @@
-// Package api serves the management REST API. Its routes endpoints are compatible with mc-router's, so
-// existing clients (such as the Kobblestone operator) can manage obsidian without changes.
+// Package api serves the management REST API: the native API under /api/v1, and optionally endpoints
+// compatible with mc-router's API, so tools written for mc-router can manage obsidian.
 package api
 
 import (
+	"context"
+	"crypto/subtle"
+	_ "embed"
 	"encoding/json"
 	"net/http"
 
 	"github.com/kobblestoneio/obsidian/internal/routes"
 )
 
-// Route is the representation of a route in GET /routes.
-type Route struct {
-	Backend string `json:"backend"`
-	// ScalingTarget is part of mc-router's model; obsidian does not scale backends (yet).
-	ScalingTarget string `json:"scalingTarget"`
+//go:embed openapi.yaml
+var openAPISpec []byte
+
+// Status reports what HAProxy currently does with the routes.
+type Status interface {
+	// Applied returns the encoded map entries HAProxy holds (router.Encode) and whether that is known.
+	Applied() (routes map[string]string, fallback string, known bool)
+	// Connections returns the current connections per route key (hostname, or "@default").
+	Connections(ctx context.Context) (map[string]int, error)
 }
 
-type createRoute struct {
-	ServerAddress string `json:"serverAddress"`
-	Backend       string `json:"backend"`
+// Options configure the API handler.
+type Options struct {
+	Table  *routes.Table
+	Status Status
+	// Ready reports whether HAProxy is serving (GET /healthz).
+	Ready func() bool
+	// Token, when set, is required as "Authorization: Bearer <token>" on every endpoint except
+	// /healthz and the OpenAPI document.
+	Token TokenSource
+	// Log receives errors of the token source; may be nil.
+	Log func(msg string, args ...any)
+	// MCRouter enables the mc-router compatible endpoints (/routes, /defaultRoute).
+	MCRouter bool
 }
 
-type defaultRoute struct {
-	Backend string `json:"backend"`
-}
-
-// Handler returns the API handler. ready reports whether HAProxy is serving.
-func Handler(table *routes.Table, ready func() bool) http.Handler {
+// Handler returns the API handler.
+func Handler(o Options) http.Handler {
 	mux := http.NewServeMux()
 
-	mux.HandleFunc("GET /routes", func(w http.ResponseWriter, r *http.Request) {
-		table, _ := table.Snapshot()
-		out := make(map[string]Route, len(table))
-		for host, backend := range table {
-			out[host] = Route{Backend: backend}
-		}
-		writeJSON(w, http.StatusOK, out)
-	})
-
-	mux.HandleFunc("POST /routes", func(w http.ResponseWriter, r *http.Request) {
-		var req createRoute
-		if !readJSON(w, r, &req) {
-			return
-		}
-		if err := table.Set(req.ServerAddress, req.Backend); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		w.WriteHeader(http.StatusCreated)
-	})
-
-	mux.HandleFunc("DELETE /routes/{serverAddress}", func(w http.ResponseWriter, r *http.Request) {
-		if !table.Delete(r.PathValue("serverAddress")) {
-			http.NotFound(w, r)
-			return
-		}
-		w.WriteHeader(http.StatusOK)
-	})
-
-	mux.HandleFunc("GET /defaultRoute", func(w http.ResponseWriter, r *http.Request) {
-		_, fallback := table.Snapshot()
-		writeJSON(w, http.StatusOK, defaultRoute{Backend: fallback})
-	})
-
-	mux.HandleFunc("POST /defaultRoute", func(w http.ResponseWriter, r *http.Request) {
-		var req defaultRoute
-		if !readJSON(w, r, &req) {
-			return
-		}
-		if err := table.SetDefault(req.Backend); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		w.WriteHeader(http.StatusOK)
-	})
-
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
-		if !ready() {
+		if !o.Ready() {
 			http.Error(w, "haproxy not ready", http.StatusServiceUnavailable)
 			return
 		}
 		_, _ = w.Write([]byte("ok\n"))
 	})
+	mux.HandleFunc("GET /api/v1/openapi.yaml", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/yaml")
+		_, _ = w.Write(openAPISpec)
+	})
 
-	return mux
+	registerV1(mux, o)
+	if o.MCRouter {
+		registerMCRouter(mux, o.Table)
+	}
+	return authenticate(o.Token, o.Log, mux)
 }
 
-func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
-	if err := dec.Decode(v); err != nil {
-		http.Error(w, "invalid JSON: "+err.Error(), http.StatusBadRequest)
-		return false
+func authenticate(token TokenSource, log func(string, ...any), next http.Handler) http.Handler {
+	if token == nil {
+		return next
 	}
-	return true
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/healthz" || r.URL.Path == "/api/v1/openapi.yaml" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		t, err := token()
+		if err != nil {
+			// Fail closed: without a readable token, nothing is allowed.
+			if log != nil {
+				log("api token unavailable", "error", err)
+			}
+			writeError(w, http.StatusServiceUnavailable, "token_unavailable", "the API token could not be read")
+			return
+		}
+		want := []byte("Bearer " + t)
+		if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), want) != 1 {
+			w.Header().Set("WWW-Authenticate", `Bearer realm="obsidian"`)
+			writeError(w, http.StatusUnauthorized, "unauthorized", "missing or invalid bearer token")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// readJSON decodes a request body of at most 1 MiB (enough for tens of thousands of routes).
+func readJSON(w http.ResponseWriter, r *http.Request, v any) error {
+	return json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(v)
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+// errorBody is the error response of the native API.
+type errorBody struct {
+	Error errorDetail `json:"error"`
+}
+
+type errorDetail struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+func writeError(w http.ResponseWriter, status int, code, message string) {
+	writeJSON(w, status, errorBody{Error: errorDetail{Code: code, Message: message}})
 }

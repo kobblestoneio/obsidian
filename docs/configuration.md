@@ -13,6 +13,9 @@ Durations accept Go syntax (`5s`, `1m30s`) or a plain number of seconds (`5`).
 | `--mapping` | | Routes as `hostname=backend`, separated by commas or newlines. A backend is `host[:port]`; the port defaults to 25565 |
 | `--default` | | Backend for players whose hostname has no route. Without it, those connections are closed |
 | `--api-binding` | (off) | Address of the [REST API](api.md), for example `:8080` |
+| `--api-token-file` | | File with the token the REST API requires as `Authorization: Bearer <token>`, reread when it changes. See [security](api.md#security) |
+| `--api-token` | | The token directly. Flags are visible in process lists; prefer the file or `API_TOKEN` from a secret |
+| `--mc-router-api` | `true` | Serve the [mc-router compatible endpoints](api.md#compatibility-with-mc-router) next to `/api/v1` |
 
 Hostnames are matched case-insensitively; a trailing dot and Forge/FML markers are ignored. Routes added through
 the REST API are kept in memory: after a restart obsidian starts from `--mapping` and `--default` again.

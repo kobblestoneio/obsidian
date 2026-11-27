@@ -7,6 +7,7 @@ import (
 	"maps"
 	"net"
 	"net/netip"
+	"sync"
 	"time"
 
 	"github.com/kobblestoneio/obsidian/internal/haproxy"
@@ -34,8 +35,30 @@ type Syncer struct {
 	Log        *slog.Logger
 
 	// applied is what HAProxy holds; nil when unknown (after a failed update), which makes the next
-	// update a full replace.
+	// update a full replace. Written by the sync loop, read by Applied.
+	mu      sync.Mutex
 	applied *state
+}
+
+// Applied returns the encoded entries HAProxy holds (see Encode) and whether that state is known.
+func (s *Syncer) Applied() (routes map[string]string, fallback string, known bool) {
+	st := s.getApplied()
+	if st == nil {
+		return nil, "", false
+	}
+	return maps.Clone(st.routes), st.fallback[DefaultKey], true
+}
+
+func (s *Syncer) getApplied() *state {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.applied
+}
+
+func (s *Syncer) setApplied(st *state) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.applied = st
 }
 
 type state struct {
@@ -56,7 +79,7 @@ func (s *Syncer) WriteFiles() error {
 	if err := s.writeFiles(st); err != nil {
 		return err
 	}
-	s.applied = st
+	s.setApplied(st)
 	return nil
 }
 
@@ -83,11 +106,11 @@ func (s *Syncer) Run(ctx context.Context) {
 
 func (s *Syncer) apply(ctx context.Context) error {
 	st := s.desired()
-	if st.equal(s.applied) {
+	prev := s.getApplied()
+	if st.equal(prev) {
 		return nil
 	}
-	prev := s.applied
-	s.applied = nil // unknown until HAProxy confirmed every change
+	s.setApplied(nil) // unknown until HAProxy confirmed every change
 	mode, changed, err := "changes", 0, error(nil)
 	if prev != nil {
 		changed, err = s.update(ctx, prev, st)
@@ -97,7 +120,7 @@ func (s *Syncer) apply(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	s.applied = st
+	s.setApplied(st)
 	s.Log.Info("routes applied", "sync", mode, "changed", changed, "routes", len(st.routes), "default", st.fallback[DefaultKey])
 	return nil
 }

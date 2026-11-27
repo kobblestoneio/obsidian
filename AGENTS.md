@@ -20,7 +20,12 @@ Windows: unit tests run anywhere, end-to-end tests need Linux (`docker build --t
   fallback to the last good answer (`minecraft_dns_before/after`).
 - `internal/routes`: route table and host/backend validation. Hostnames are restricted to DNS characters, which
   is what keeps them safe inside runtime API commands; keep it that way.
-- `internal/api`: REST API, compatible with mc-router's routes endpoints. `internal/config`: flags + env.
+- `internal/api`: REST API. `v1.go` is the native API (`/api/v1`, JSON errors, route status), `mcrouter.go`
+  the mc-router compatible endpoints over the same table (bodies and plain-text errors as mc-router; keep
+  them unchanged), `openapi.yaml` the embedded spec of `/api/v1` (update it with every API change).
+  `internal/config`: flags + env.
+- Route status: `applied` comes from the syncer's last confirmed state, `connections` from the frontend's
+  stick table (`show table minecraft`), keyed by route hostname or `@default`.
 - `e2e/`: build tag `e2e`, real HAProxy with fake Minecraft backends.
 
 ## Design rules

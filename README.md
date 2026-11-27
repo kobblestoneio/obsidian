@@ -29,8 +29,9 @@ command line flags and REST API, so tools that manage mc-router can manage obsid
 ## Features
 
 - **Hostname routing** for Java Edition 1.7 and newer, including server list pings and Forge/FML clients.
-- **Live route changes** through a REST API, applied without restarts or dropped connections.
-- **Drop-in replacement for mc-router:** the same REST API and command line flags.
+- **Live route changes** through a REST API, applied without restarts or dropped connections, with the
+  number of connected players per route.
+- **Drop-in replacement for mc-router:** the same REST API and command line flags, next to obsidian's own API.
 - **Lightweight:** one small management process next to a single HAProxy process.
 - **PROXY protocol** in both directions, client allow and deny lists, connection rate limiting.
 - **Resilient DNS:** backends can be DNS names (for example Kubernetes Services); obsidian keeps routing to
@@ -53,9 +54,9 @@ Point the hostnames' DNS records at the machine running obsidian, and players ca
 Add, list and remove routes while it runs:
 
 ```sh
-curl -X POST localhost:8080/routes -d '{"serverAddress": "lobby.example.com", "backend": "10.0.0.7:25565"}'
-curl localhost:8080/routes
-curl -X DELETE localhost:8080/routes/lobby.example.com
+curl -X PUT localhost:8080/api/v1/routes/lobby.example.com -d '{"backend": "10.0.0.7:25565"}'
+curl localhost:8080/api/v1/routes
+curl -X DELETE localhost:8080/api/v1/routes/lobby.example.com
 ```
 
 ## Common options
@@ -67,16 +68,18 @@ Every option is a command line flag or an environment variable (`--api-binding` 
 | `--mapping` | Routes as `hostname=backend`, separated by commas or newlines |
 | `--default` | Server for players whose hostname has no route |
 | `--api-binding` | Address for the REST API, for example `:8080` |
+| `--api-token-file` | File with a token the REST API requires (`Authorization: Bearer <token>`) |
 | `--metrics-binding` | Address for Prometheus metrics, for example `:8404` |
 | `--receive-proxy-protocol` | Accept a PROXY protocol header, for example from a load balancer |
 | `--use-proxy-protocol` | Send the player's real address to servers with the PROXY protocol |
 
-See [configuration](docs/configuration.md) for all options.
+See [configuration](docs/configuration.md) for all options. The REST API is meant for a trusted network; see
+[security](docs/api.md#security) before making it reachable.
 
 ## Documentation
 
 - [Configuration](docs/configuration.md): all options, DNS and resource settings
-- [REST API](docs/api.md): managing routes, compatibility with mc-router
+- [REST API](docs/api.md): managing routes, compatibility with mc-router, the OpenAPI document
 - [Architecture](docs/architecture.md): how routing, route updates and DNS work inside
 - [Development](docs/development.md): building, testing and the roadmap
 

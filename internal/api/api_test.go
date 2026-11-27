@@ -1,25 +1,87 @@
 package api
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/kobblestoneio/obsidian/internal/router"
 	"github.com/kobblestoneio/obsidian/internal/routes"
 )
 
-func do(t *testing.T, h http.Handler, method, path, body string) *httptest.ResponseRecorder {
+// fakeStatus reports every route of the table as applied, with the given connections.
+type fakeStatus struct {
+	table       *routes.Table
+	connections map[string]int
+	connErr     error
+	unknown     bool
+}
+
+func (f *fakeStatus) Applied() (map[string]string, string, bool) {
+	if f.unknown {
+		return nil, "", false
+	}
+	all, fallback := f.table.Snapshot()
+	applied := map[string]string{}
+	for h, b := range all {
+		applied[h] = router.Encode(b)
+	}
+	if fallback != "" {
+		fallback = router.Encode(fallback)
+	}
+	return applied, fallback, true
+}
+
+func (f *fakeStatus) Connections(context.Context) (map[string]int, error) {
+	return f.connections, f.connErr
+}
+
+func newHandler(o Options) (http.Handler, *routes.Table, *fakeStatus) {
+	if o.Table == nil {
+		o.Table = routes.NewTable()
+	}
+	st := &fakeStatus{table: o.Table, connections: map[string]int{}}
+	if o.Status == nil {
+		o.Status = st
+	}
+	if o.Ready == nil {
+		o.Ready = func() bool { return true }
+	}
+	return Handler(o), o.Table, st
+}
+
+func do(t *testing.T, h http.Handler, method, path, body string, header ...string) *httptest.ResponseRecorder {
 	t.Helper()
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(method, path, strings.NewReader(body)))
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	for i := 0; i+1 < len(header); i += 2 {
+		req.Header.Set(header[i], header[i+1])
+	}
+	h.ServeHTTP(rec, req)
 	return rec
+}
+
+func decode[T any](t *testing.T, rec *httptest.ResponseRecorder) T {
+	t.Helper()
+	var v T
+	if err := json.Unmarshal(rec.Body.Bytes(), &v); err != nil {
+		t.Fatalf("decoding %s: %v", rec.Body, err)
+	}
+	return v
+}
+
+func errorCode(t *testing.T, rec *httptest.ResponseRecorder) string {
+	t.Helper()
+	return decode[errorBody](t, rec).Error.Code
 }
 
 // The requests below are the ones the Kobblestone operator sends to mc-router (Services/RouterApi.cs).
 func TestMcRouterCompatibleRoutes(t *testing.T) {
-	table := routes.NewTable()
-	h := Handler(table, func() bool { return true })
+	h, table, _ := newHandler(Options{MCRouter: true})
 
 	if rec := do(t, h, "POST", "/routes", `{"serverAddress":"Play.Example.com","backend":"mc.default.svc:25565"}`); rec.Code != http.StatusCreated {
 		t.Fatalf("POST /routes = %d %s", rec.Code, rec.Body)
@@ -45,8 +107,174 @@ func TestMcRouterCompatibleRoutes(t *testing.T) {
 	}
 }
 
+func TestMcRouterAPICanBeDisabled(t *testing.T) {
+	h, _, _ := newHandler(Options{MCRouter: false})
+	if rec := do(t, h, "GET", "/routes", ""); rec.Code != http.StatusNotFound {
+		t.Errorf("GET /routes = %d with the mc-router API disabled, want 404", rec.Code)
+	}
+	if rec := do(t, h, "GET", "/api/v1/routes", ""); rec.Code != http.StatusOK {
+		t.Errorf("GET /api/v1/routes = %d", rec.Code)
+	}
+}
+
+func TestV1Routes(t *testing.T) {
+	h, _, st := newHandler(Options{})
+
+	rec := do(t, h, "PUT", "/api/v1/routes/Survival.Example.com.", `{"backend":"10.0.0.5"}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("PUT new route = %d %s", rec.Code, rec.Body)
+	}
+	route := decode[Route](t, rec)
+	if route.Hostname != "survival.example.com" || route.Backend != "10.0.0.5:25565" || route.Status == nil || !route.Status.Applied {
+		t.Errorf("created route = %+v", route)
+	}
+	if rec := do(t, h, "PUT", "/api/v1/routes/survival.example.com", `{"backend":"10.0.0.6"}`); rec.Code != http.StatusOK {
+		t.Errorf("PUT existing route = %d, want 200", rec.Code)
+	}
+
+	st.connections["survival.example.com"] = 3
+	route = decode[Route](t, do(t, h, "GET", "/api/v1/routes/survival.example.com", ""))
+	if route.Backend != "10.0.0.6:25565" || route.Status.Connections == nil || *route.Status.Connections != 3 {
+		t.Errorf("GET route = %+v %+v", route, route.Status)
+	}
+
+	// Without an answer from HAProxy the count is null; without a known applied state, applied is false.
+	st.connErr = errors.New("socket gone")
+	st.unknown = true
+	route = decode[Route](t, do(t, h, "GET", "/api/v1/routes/survival.example.com", ""))
+	if route.Status.Connections != nil || route.Status.Applied {
+		t.Errorf("status without HAProxy = %+v", route.Status)
+	}
+
+	if rec := do(t, h, "DELETE", "/api/v1/routes/survival.example.com", ""); rec.Code != http.StatusNoContent {
+		t.Errorf("DELETE = %d", rec.Code)
+	}
+	rec = do(t, h, "GET", "/api/v1/routes/survival.example.com", "")
+	if rec.Code != http.StatusNotFound || errorCode(t, rec) != "not_found" {
+		t.Errorf("GET deleted = %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestV1ErrorCodes(t *testing.T) {
+	h, _, _ := newHandler(Options{})
+	for _, tc := range []struct {
+		method, path, body string
+		status             int
+		code               string
+	}{
+		{"PUT", "/api/v1/routes/a.example", `{`, 400, "invalid_request"},
+		{"PUT", "/api/v1/routes/bad%20host", `{"backend":"mc"}`, 400, "invalid_hostname"},
+		{"PUT", "/api/v1/routes/a.example", `{"backend":"mc:0"}`, 400, "invalid_backend"},
+		{"PUT", "/api/v1/routes/a.example", `{"hostname":"b.example","backend":"mc"}`, 400, "hostname_mismatch"},
+		{"PUT", "/api/v1/routes", `{}`, 400, "invalid_request"},
+		{"PUT", "/api/v1/routes", `{"routes":[{"hostname":"a.example","backend":"x"},{"hostname":"A.example.","backend":"y"}]}`, 400, "duplicate_hostname"},
+		{"PUT", "/api/v1/default-route", `{"backend":""}`, 400, "invalid_backend"},
+		{"GET", "/api/v1/default-route", ``, 404, "not_found"},
+		{"DELETE", "/api/v1/default-route", ``, 404, "not_found"},
+		{"GET", "/api/v1/nothing", ``, 404, "not_found"},
+	} {
+		rec := do(t, h, tc.method, tc.path, tc.body)
+		if rec.Code != tc.status || rec.Header().Get("Content-Type") != "application/json" || errorCode(t, rec) != tc.code {
+			t.Errorf("%s %s %s = %d %s, want %d %s", tc.method, tc.path, tc.body, rec.Code, rec.Body, tc.status, tc.code)
+		}
+	}
+}
+
+func TestV1ReplaceRoutes(t *testing.T) {
+	h, table, _ := newHandler(Options{})
+	_ = table.Set("old.example", "mc-old")
+
+	rec := do(t, h, "PUT", "/api/v1/routes", `{"routes":[
+		{"hostname":"b.example","backend":"mc-b"},
+		{"hostname":"a.example","backend":"mc-a:25566"}
+	]}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PUT /api/v1/routes = %d %s", rec.Code, rec.Body)
+	}
+	list := decode[RouteList](t, rec)
+	if len(list.Routes) != 2 || list.Routes[0].Hostname != "a.example" || list.Routes[1].Backend != "mc-b:25565" {
+		t.Errorf("routes = %+v", list.Routes)
+	}
+	if _, ok := table.Get("old.example"); ok {
+		t.Error("old.example survived a full replace")
+	}
+
+	// An invalid entry rejects the whole request.
+	rec = do(t, h, "PUT", "/api/v1/routes", `{"routes":[{"hostname":"c.example","backend":"mc-c"},{"hostname":"d.example","backend":"mc:0"}]}`)
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("invalid replace = %d", rec.Code)
+	}
+	if all, _ := table.Snapshot(); len(all) != 2 || all["c.example"] != "" {
+		t.Errorf("table changed by a rejected replace: %v", all)
+	}
+
+	if rec := do(t, h, "PUT", "/api/v1/routes", `{"routes":[]}`); rec.Code != http.StatusOK {
+		t.Errorf("empty replace = %d", rec.Code)
+	}
+	if all, _ := table.Snapshot(); len(all) != 0 {
+		t.Errorf("routes left after an empty replace: %v", all)
+	}
+}
+
+func TestV1DefaultRoute(t *testing.T) {
+	h, table, st := newHandler(Options{})
+	if rec := do(t, h, "PUT", "/api/v1/default-route", `{"backend":"lobby"}`); rec.Code != http.StatusCreated {
+		t.Fatalf("PUT default = %d %s", rec.Code, rec.Body)
+	}
+	if rec := do(t, h, "PUT", "/api/v1/default-route", `{"backend":"lobby2"}`); rec.Code != http.StatusOK {
+		t.Errorf("PUT default again = %d, want 200", rec.Code)
+	}
+	st.connections["@default"] = 2
+	def := decode[DefaultRoute](t, do(t, h, "GET", "/api/v1/default-route", ""))
+	if def.Backend != "lobby2:25565" || !def.Status.Applied || *def.Status.Connections != 2 {
+		t.Errorf("default = %+v %+v", def, def.Status)
+	}
+	if rec := do(t, h, "DELETE", "/api/v1/default-route", ""); rec.Code != http.StatusNoContent {
+		t.Errorf("DELETE default = %d", rec.Code)
+	}
+	if _, fallback := table.Snapshot(); fallback != "" {
+		t.Errorf("default left: %q", fallback)
+	}
+}
+
+func TestAuthentication(t *testing.T) {
+	h, _, _ := newHandler(Options{Token: StaticToken("s3cret"), MCRouter: true})
+	for _, path := range []string{"/api/v1/routes", "/routes"} {
+		rec := do(t, h, "GET", path, "")
+		if rec.Code != http.StatusUnauthorized || rec.Header().Get("WWW-Authenticate") == "" {
+			t.Errorf("GET %s without token = %d", path, rec.Code)
+		}
+		if rec := do(t, h, "GET", path, "", "Authorization", "Bearer wrong"); rec.Code != http.StatusUnauthorized {
+			t.Errorf("GET %s with a wrong token = %d", path, rec.Code)
+		}
+		if rec := do(t, h, "GET", path, "", "Authorization", "Bearer s3cret"); rec.Code != http.StatusOK {
+			t.Errorf("GET %s with the token = %d", path, rec.Code)
+		}
+	}
+	for _, path := range []string{"/healthz", "/api/v1/openapi.yaml"} {
+		if rec := do(t, h, "GET", path, ""); rec.Code != http.StatusOK {
+			t.Errorf("GET %s without token = %d, want 200", path, rec.Code)
+		}
+	}
+}
+
 func TestHealthz(t *testing.T) {
-	if rec := do(t, Handler(routes.NewTable(), func() bool { return false }), "GET", "/healthz", ""); rec.Code != http.StatusServiceUnavailable {
+	h, _, _ := newHandler(Options{Ready: func() bool { return false }})
+	if rec := do(t, h, "GET", "/healthz", ""); rec.Code != http.StatusServiceUnavailable {
 		t.Errorf("healthz = %d, want 503", rec.Code)
+	}
+}
+
+func TestOpenAPIDocument(t *testing.T) {
+	h, _, _ := newHandler(Options{})
+	rec := do(t, h, "GET", "/api/v1/openapi.yaml", "")
+	if rec.Code != http.StatusOK || !strings.HasPrefix(rec.Body.String(), "openapi: 3.1.0") {
+		t.Errorf("openapi.yaml = %d %.40s", rec.Code, rec.Body)
+	}
+	// Every native endpoint is documented.
+	for _, path := range []string{"/api/v1/routes:", "/api/v1/routes/{hostname}:", "/api/v1/default-route:", "/healthz:"} {
+		if !strings.Contains(rec.Body.String(), "\n  "+path+"\n") {
+			t.Errorf("openapi.yaml does not document %s", path)
+		}
 	}
 }

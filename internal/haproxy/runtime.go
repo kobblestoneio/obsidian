@@ -179,6 +179,54 @@ func firstCommand(line string) string {
 	return line
 }
 
+// RouteTable is the frontend's stick table with the current connections per route.
+const RouteTable = "minecraft"
+
+// DefaultRouteKey is the key of connections that went to the default route.
+const DefaultRouteKey = "@default"
+
+// Connections returns the current connections per route key (hostname, or DefaultRouteKey). Routes
+// without connections may be missing.
+func (r *Runtime) Connections(ctx context.Context) (map[string]int, error) {
+	out, err := r.Exec(ctx, "show table "+RouteTable)
+	if err != nil {
+		return nil, err
+	}
+	return parseConnections(out)
+}
+
+// parseConnections reads "show table" output, one entry per line:
+// "0x55d0c0: key=survival.example.com use=1 exp=599998 shard=0 conn_cur=1".
+func parseConnections(out string) (map[string]int, error) {
+	conns := map[string]int{}
+	lines := strings.Split(out, "\n")
+	if len(lines) == 0 || !strings.HasPrefix(lines[0], "# table: ") {
+		return nil, fmt.Errorf("show table: unexpected response %q", firstLine(out))
+	}
+	for _, line := range lines[1:] {
+		var key string
+		cur := -1
+		for _, f := range strings.Fields(line) {
+			if v, ok := strings.CutPrefix(f, "key="); ok {
+				key = v
+			} else if v, ok := strings.CutPrefix(f, "conn_cur="); ok {
+				if n, err := strconv.Atoi(v); err == nil {
+					cur = n
+				}
+			}
+		}
+		if key != "" && cur >= 0 {
+			conns[key] = cur
+		}
+	}
+	return conns, nil
+}
+
+func firstLine(s string) string {
+	line, _, _ := strings.Cut(s, "\n")
+	return line
+}
+
 // parseVersion reads the version from "New version created: 3".
 func parseVersion(out string) (int, error) {
 	out = strings.TrimSpace(out)

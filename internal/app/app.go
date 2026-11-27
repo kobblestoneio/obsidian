@@ -85,7 +85,24 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 			_, err := runtime.Exec(c, "show info")
 			return err == nil
 		}
-		srv = &http.Server{Addr: cfg.APIBinding, Handler: api.Handler(table, ready), ReadHeaderTimeout: 10 * time.Second}
+		var token api.TokenSource
+		switch {
+		case cfg.APITokenFile != "":
+			if token, err = api.FileToken(cfg.APITokenFile); err != nil {
+				return err
+			}
+		case cfg.APIToken != "":
+			token = api.StaticToken(cfg.APIToken)
+		}
+		handler := api.Handler(api.Options{
+			Table:    table,
+			Status:   status{syncer: syncer, runtime: runtime},
+			Ready:    ready,
+			Token:    token,
+			Log:      log.With("component", "api").Error,
+			MCRouter: cfg.MCRouterAPI,
+		})
+		srv = &http.Server{Addr: cfg.APIBinding, Handler: handler, ReadHeaderTimeout: 10 * time.Second}
 		ln, err := net.Listen("tcp", cfg.APIBinding)
 		if err != nil {
 			return fmt.Errorf("api: %w", err)
@@ -96,7 +113,7 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 				cancel()
 			}
 		}()
-		log.Info("api listening", "address", cfg.APIBinding)
+		log.Info("api listening", "address", cfg.APIBinding, "authentication", token != nil, "mc_router_api", cfg.MCRouterAPI)
 	}
 
 	log.Info("starting haproxy", "port", cfg.Port, "threads", p.Threads, "max_connections", p.MaxConnections, "config", files.Config())
@@ -108,6 +125,18 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 		_ = srv.Shutdown(shutdownCtx)
 	}
 	return err
+}
+
+// status answers the API's questions about HAProxy's state.
+type status struct {
+	syncer  *router.Syncer
+	runtime *haproxy.Runtime
+}
+
+func (s status) Applied() (map[string]string, string, bool) { return s.syncer.Applied() }
+
+func (s status) Connections(ctx context.Context) (map[string]int, error) {
+	return s.runtime.Connections(ctx)
 }
 
 // waitReady polls the runtime API until HAProxy answers. It returns false when ctx is cancelled.

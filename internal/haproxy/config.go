@@ -42,6 +42,7 @@ type Params struct {
 	ConnectionRateLimit  int
 	MaxConnections       int // required: HAProxy's own default is derived from the file limit
 	Threads              int // required: HAProxy's own default is one thread per CPU of the node
+	MaxRoutes            int // size of the per-route connection table; 0 uses DefaultMaxRoutes
 
 	DNSServers []string // "ip:port"; empty uses the nameservers from /etc/resolv.conf
 	DNSFamily  string   // "ipv4" or "ipv6": the address family preferred for backend names
@@ -65,8 +66,15 @@ func (f Files) RoutesMap() string     { return filepath.Join(f.Dir, "routes.map"
 func (f Files) DefaultMap() string    { return filepath.Join(f.Dir, "default.map") }
 func (f Files) RuntimeSocket() string { return filepath.Join(f.Dir, "haproxy.sock") }
 
+// DefaultMaxRoutes bounds the per-route connection table. Entries are allocated on use, so the size only
+// caps how many routes get a connection count.
+const DefaultMaxRoutes = 100000
+
 // RenderConfig renders haproxy.cfg.
 func RenderConfig(p Params) (string, error) {
+	if p.MaxRoutes == 0 {
+		p.MaxRoutes = DefaultMaxRoutes
+	}
 	var b strings.Builder
 	if err := tmpl.Execute(&b, p); err != nil {
 		return "", err

@@ -57,3 +57,34 @@ func TestTableNotifiesOnChangeOnly(t *testing.T) {
 		t.Fatal("Delete should report existence")
 	}
 }
+
+func TestReplaceAll(t *testing.T) {
+	tb := NewTable()
+	_ = tb.Set("old.example", "mc")
+	<-tb.Changed()
+	if err := tb.ReplaceAll(map[string]string{"A.example": "mc-a", "b.example.": "10.0.0.2"}); err != nil {
+		t.Fatal(err)
+	}
+	all, _ := tb.Snapshot()
+	if len(all) != 2 || all["a.example"] != "mc-a:25565" || all["b.example"] != "10.0.0.2:25565" {
+		t.Errorf("routes = %v", all)
+	}
+	select {
+	case <-tb.Changed():
+	default:
+		t.Error("no change notification")
+	}
+	// Invalid input changes nothing.
+	for _, bad := range []map[string]string{
+		{"c.example": "mc", "d.example": "mc:0"},
+		{"bad host": "mc"},
+		{"e.example": "mc", "E.example.": "mc"},
+	} {
+		if err := tb.ReplaceAll(bad); err == nil {
+			t.Errorf("ReplaceAll(%v) succeeded", bad)
+		}
+	}
+	if after, _ := tb.Snapshot(); len(after) != 2 {
+		t.Errorf("table changed by invalid input: %v", after)
+	}
+}
