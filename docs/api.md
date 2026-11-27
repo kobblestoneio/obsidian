@@ -1,11 +1,11 @@
 # REST API
 
-The REST API manages routes while obsidian runs. Enable it with `--api-binding`, for example `--api-binding :8080`,
+The REST API manages routes while Obsidian runs. Enable it with `--api-binding`, for example `--api-binding :8080`,
 and read [Security](#security) before making it reachable.
 
 Changes take effect for new connections immediately. Players who are already connected stay on their server.
 
-obsidian serves two APIs on the same address and the same routes:
+Obsidian serves two APIs on the same address and the same routes:
 
 - the **native API** under `/api/v1`, described here, and
 - endpoints **compatible with mc-router** (`/routes`, `/defaultRoute`), for tools written for mc-router. See
@@ -67,7 +67,7 @@ curl -H "Authorization: Bearer $TOKEN" localhost:8080/api/v1/routes
 - `--api-token` sets it directly. Command line flags are visible in process lists and pod specs, so prefer
   the file or the environment variable `API_TOKEN` from a Secret.
 
-Over plain HTTP the token is not encrypted: anyone who can read the traffic between the client and obsidian
+Over plain HTTP the token is not encrypted: anyone who can read the traffic between the client and Obsidian
 can read it too. It protects against clients that can reach the port, not against ones that can watch the
 network.
 
@@ -90,7 +90,7 @@ A route sends players who connect with a hostname to a backend:
 - `backend` is `host[:port]`: an IP address or a fully qualified DNS name. The port defaults to 25565.
 - `status` is read-only:
   - `applied` is `true` once HAProxy routes new connections to this backend. The response to a change
-    usually still shows `false`: obsidian answers before HAProxy has picked the change up, which takes
+    usually still shows `false`: Obsidian answers before HAProxy has picked the change up, which takes
     milliseconds;
   - `connections` is the number of players connected through the route right now. It is `null` if HAProxy
     could not be asked.
@@ -192,7 +192,7 @@ Errors are JSON with a machine-readable code:
 | `id_mismatch` | 400 | The webhook id in the body differs from the one in the path |
 | `not_found` | 404 | The route or endpoint does not exist |
 | `unauthorized` | 401 | The bearer token is missing or wrong |
-| `token_unavailable` | 503 | obsidian cannot read its token file; no request is allowed until it can |
+| `token_unavailable` | 503 | Obsidian cannot read its token file; no request is allowed until it can |
 
 ## Metrics
 
@@ -201,12 +201,12 @@ Errors are JSON with a machine-readable code:
 
 ## Health
 
-`GET /healthz` returns `200` when obsidian is ready to route players, and `503` while it is starting.
+`GET /healthz` returns `200` when Obsidian is ready to route players, and `503` while it is starting.
 
 ## Compatibility with mc-router
 
 The endpoints below, their request and response bodies, and the command line flags match
-[mc-router](https://github.com/itzg/mc-router), so tools that manage mc-router can manage obsidian. They are
+[mc-router](https://github.com/itzg/mc-router), so tools that manage mc-router can manage Obsidian. They are
 on by default; `--mc-router-api=false` turns them off.
 
 | Endpoint | Body | Response |

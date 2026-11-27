@@ -6,7 +6,7 @@ receiver never delays players.
 
 Each webhook has a **format**:
 
-- `obsidian`: obsidian's own events and payload, described below.
+- `obsidian`: Obsidian's own events and payload, described below.
 - `mc-router`: the events and payload of [mc-router](https://github.com/itzg/mc-router)'s webhook, for
   receivers written for mc-router.
 
@@ -14,7 +14,7 @@ Each webhook has a **format**:
 
 Webhooks can be created in three ways, and all three can be combined.
 
-**With the REST API** ([reference](api.md#webhooks)), while obsidian runs:
+**With the REST API** ([reference](api.md#webhooks)), while Obsidian runs:
 
 ```sh
 curl -X PUT localhost:8080/api/v1/webhooks/stats -d '{
@@ -42,7 +42,7 @@ obsidian --webhook-url https://hooks.example.com/mc-router --webhook-require-use
 ```
 
 Like routes added through the API, webhooks added through the API are kept in memory: after a restart,
-obsidian starts again from the file and the flags.
+Obsidian starts again from the file and the flags.
 
 ### Webhook fields
 
@@ -59,7 +59,7 @@ obsidian starts again from the file and the flags.
 The hostname in the URL must be fully qualified, like backend names (see [DNS](configuration.md#dns)).
 `https://` URLs are verified against the system's certificate authorities.
 
-## obsidian format
+## Obsidian format
 
 | Event | When |
 |---|---|
@@ -97,7 +97,7 @@ A connection event:
   transfers between servers, and `legacy-status` for pings from clients older than 1.7.
 - `player` is only present for logins. `uuid` is missing when the client sent none (before 1.19.2).
 - `route` is the route that matched; for the default route, `default` is `true` and `hostname` is missing.
-- `backend` is the address obsidian connected to, after DNS resolution.
+- `backend` is the address Obsidian connected to, after DNS resolution.
 - `duration_ms` is only in `connection.closed`.
 
 `connection.failed` has no `duration_ms` and adds the reason:
@@ -168,11 +168,11 @@ Without `events`, a webhook receives `connect` and `disconnect`, as with mc-rout
   are logged; the receiver's answer is not used otherwise.
 - Events of one connection are sent in order of occurrence, but requests are concurrent, so they can
   arrive out of order. Use `time` (or `timestamp`) to order them.
-- Route events are sent for changes made while obsidian runs, not for the routes it starts with.
+- Route events are sent for changes made while Obsidian runs, not for the routes it starts with.
 
 ## Effect on players
 
-Without webhooks, nothing changes for players. With a webhook that receives connection events, obsidian
+Without webhooks, nothing changes for players. With a webhook that receives connection events, Obsidian
 reads the player's name from the login packet, which clients send together with the handshake. With a
 webhook that receives `connection.closed` or `disconnect`, HAProxy follows each connection until it ends,
 which costs some extra CPU per connection.

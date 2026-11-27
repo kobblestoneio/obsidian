@@ -1,12 +1,12 @@
 openapi: 3.1.0
 info:
-  title: obsidian API
+  title: Obsidian API
   version: v1
   description: |
-    Manages the routes of obsidian, a Minecraft router built on HAProxy. Changes take effect for new
+    Manages the routes of Obsidian, a Minecraft router built on HAProxy. Changes take effect for new
     connections immediately; connected players stay on their server.
 
-    When obsidian runs with `--api-token` or `--api-token-file`, every endpoint except `/healthz` and this
+    When Obsidian runs with `--api-token` or `--api-token-file`, every endpoint except `/healthz` and this
     document requires `Authorization: Bearer <token>`. If the token file cannot be read, requests are
     rejected with `503` (`token_unavailable`).
   license:
@@ -335,7 +335,7 @@ paths:
     get:
       tags: [system]
       summary: Prometheus metrics
-      description: obsidian's metrics (docs/metrics.md) followed by those of HAProxy's Prometheus exporter.
+      description: Obsidian's metrics (docs/metrics.md) followed by those of HAProxy's Prometheus exporter.
       operationId: metrics
       responses:
         "200":
@@ -348,7 +348,7 @@ paths:
     get:
       tags: [system]
       summary: Readiness
-      description: "`200` when obsidian routes players, `503` while it is starting."
+      description: "`200` when Obsidian routes players, `503` while it is starting."
       operationId: health
       security: []
       responses:

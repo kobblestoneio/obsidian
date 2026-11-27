@@ -1,11 +1,11 @@
-# obsidian
+# Obsidian
 
-obsidian is a router for Minecraft servers. Players connect to a single address, and obsidian sends each one
+Obsidian is a router for Minecraft servers. Players connect to a single address, and Obsidian sends each one
 to the right server based on the hostname they connected with: `survival.example.com` reaches your survival
 server, `creative.example.com` your creative server, all on port 25565.
 
 Player traffic is handled entirely by [HAProxy](https://github.com/haproxy/haproxy), a proven, high-performance proxy.
-obsidian configures and manages it: you add and remove routes through a small REST API or command line flags,
+Obsidian configures and manages it: you add and remove routes through a small REST API or command line flags,
 and HAProxy picks them up instantly without dropping connected players.
 
 ```
@@ -20,8 +20,8 @@ and HAProxy picks them up instantly without dropping connected players.
                      └─────────────────────────────────────────┘
 ```
 
-obsidian can be a drop-in replacement for [mc-router](https://github.com/itzg/mc-router): it accepts the same
-command line flags and REST API, so tools that manage mc-router can manage obsidian. See
+Obsidian can be a drop-in replacement for [mc-router](https://github.com/itzg/mc-router): it accepts the same
+command line flags and REST API, so tools that manage mc-router can manage Obsidian. See
 [what is not supported yet](docs/api.md#compatibility-with-mc-router).
 
 > **Status:** early development. Expect changes.
@@ -31,18 +31,18 @@ command line flags and REST API, so tools that manage mc-router can manage obsid
 - **Hostname routing** for Java Edition 1.7 and newer, including server list pings and Forge/FML clients.
 - **Live route changes** through a REST API, applied without restarts or dropped connections, with the
   number of connected players per route.
-- **Drop-in replacement for mc-router:** the same REST API and command line flags, next to obsidian's own API.
+- **Drop-in replacement for mc-router:** the same REST API and command line flags, next to Obsidian's own API.
 - **Lightweight:** one small management process next to a single HAProxy process.
 - **PROXY protocol** in both directions, client allow and deny lists, connection rate limiting.
-- **Resilient DNS:** backends can be DNS names (for example Kubernetes Services); obsidian keeps routing to
+- **Resilient DNS:** backends can be DNS names (for example Kubernetes Services); Obsidian keeps routing to
   the last known address if DNS fails briefly.
-- **Webhooks** for player connections and route changes, sent by HAProxy in the background, in obsidian's
+- **Webhooks** for player connections and route changes, sent by HAProxy in the background, in Obsidian's
   own format or mc-router's.
 - **Prometheus metrics** per route (players online, logins, pings, traffic) and from HAProxy.
 
 ## Quick start
 
-Run obsidian with two routes:
+Run Obsidian with two routes:
 
 ```sh
 docker run -p 25565:25565 -p 8080:8080 ghcr.io/kobblestoneio/obsidian:latest \
@@ -50,7 +50,7 @@ docker run -p 25565:25565 -p 8080:8080 ghcr.io/kobblestoneio/obsidian:latest \
   --api-binding :8080
 ```
 
-Point the hostnames' DNS records at the machine running obsidian, and players can join with
+Point the hostnames' DNS records at the machine running Obsidian, and players can join with
 `survival.example.com` or `creative.example.com`.
 
 Add, list and remove routes while it runs:

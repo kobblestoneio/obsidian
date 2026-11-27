@@ -1,7 +1,7 @@
 # Metrics
 
-obsidian serves Prometheus metrics at `/metrics` on the [REST API](api.md) address (`--api-binding`). The
-response contains obsidian's own metrics, described below, followed by the metrics of
+Obsidian serves Prometheus metrics at `/metrics` on the [REST API](api.md) address (`--api-binding`). The
+response contains Obsidian's own metrics, described below, followed by the metrics of
 [HAProxy's Prometheus exporter](https://github.com/haproxy/haproxy/tree/master/addons/promex) (`haproxy_*`:
 process, frontends, backend, DNS resolvers).
 
@@ -15,7 +15,7 @@ scrape_configs:
     #   credentials_file: /etc/prometheus/obsidian-token
 ```
 
-`--metrics-binding` additionally exposes HAProxy's exporter alone on its own address, without obsidian's
+`--metrics-binding` additionally exposes HAProxy's exporter alone on its own address, without Obsidian's
 metrics and without authentication.
 
 ## Routes

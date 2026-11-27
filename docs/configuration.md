@@ -1,6 +1,6 @@
 # Configuration
 
-obsidian is configured with command line flags. Every flag can also be set by an environment variable: the flag
+Obsidian is configured with command line flags. Every flag can also be set by an environment variable: the flag
 name in upper case with `-` replaced by `_` (`--api-binding` → `API_BINDING`). When both are set, the flag wins.
 
 Durations accept Go syntax (`5s`, `1m30s`) or a plain number of seconds (`5`).
@@ -18,7 +18,7 @@ Durations accept Go syntax (`5s`, `1m30s`) or a plain number of seconds (`5`).
 | `--mc-router-api` | `true` | Serve the [mc-router compatible endpoints](api.md#compatibility-with-mc-router) next to `/api/v1` |
 
 Hostnames are matched case-insensitively; a trailing dot and Forge/FML markers are ignored. Routes added through
-the REST API are kept in memory: after a restart obsidian starts from `--mapping` and `--default` again.
+the REST API are kept in memory: after a restart Obsidian starts from `--mapping` and `--default` again.
 
 ## Networking and security
 
@@ -76,7 +76,7 @@ See [Webhooks](webhooks.md).
 
 | Flag | Default | Description |
 |---|---|---|
-| `--metrics-binding` | (off) | Address of HAProxy's own Prometheus exporter at `/metrics`, for example `:8404`. obsidian's [metrics](metrics.md), which include HAProxy's, are always at `/metrics` on the API address |
+| `--metrics-binding` | (off) | Address of HAProxy's own Prometheus exporter at `/metrics`, for example `:8404`. Obsidian's [metrics](metrics.md), which include HAProxy's, are always at `/metrics` on the API address |
 | `--shutdown-timeout` | `30s` | On SIGTERM, time connected players get before they are disconnected. Keep it below your orchestrator's grace period |
 | `--haproxy-bin` | `haproxy` | HAProxy executable |
 | `--run-dir` | `/run/obsidian` | Directory for the generated HAProxy configuration and sockets |
@@ -84,7 +84,7 @@ See [Webhooks](webhooks.md).
 
 ## Logs
 
-obsidian logs to stderr. HAProxy logs one line per connection to stdout, for example:
+Obsidian logs to stderr. HAProxy logs one line per connection to stdout, for example:
 
 ```
 10.42.0.108:34893 [27/Nov/2026:20:02:17.954] minecraft host=survival.example.com state=2 protocol=767 backend=dns/mc.example.svc.cluster.local/25565 ip=10.43.25.168 dns_stale=- 5/4/16 41/119 -- 1/1

@@ -4,7 +4,7 @@
 
 - Go (see `go.mod` for the version)
 - Docker, for the end-to-end tests and the image
-- HAProxy 3.1 or newer built with Lua, to run obsidian outside the image (HAProxy does not run on Windows)
+- HAProxy 3.1 or newer built with Lua, to run Obsidian outside the image (HAProxy does not run on Windows)
 
 ## Building and testing
 
@@ -14,7 +14,7 @@ docker build --target e2e .      # end-to-end tests against the image's HAProxy
 docker build -t obsidian .       # the image: haproxy:3.2-alpine plus obsidian
 ```
 
-The end-to-end tests (`e2e/`, build tag `e2e`) run obsidian in-process against a real HAProxy, with fake
+The end-to-end tests (`e2e/`, build tag `e2e`) run Obsidian in-process against a real HAProxy, with fake
 Minecraft servers and a fake DNS server. They cover routing, handshake edge cases, PROXY protocol, route
 updates through the API, DNS failures, memory use and a table of 10,000 routes.
 

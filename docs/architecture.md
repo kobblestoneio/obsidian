@@ -1,6 +1,6 @@
 # Architecture
 
-obsidian has two parts: HAProxy, which carries all player traffic, and a Go program (`obsidian`) that manages
+Obsidian has two parts: HAProxy, which carries all player traffic, and a Go program (`obsidian`) that manages
 HAProxy. The Go program never touches player traffic.
 
 ```
@@ -42,7 +42,7 @@ would leave old worker processes running for as long as players stay connected t
 
 ### Route updates
 
-obsidian remembers what HAProxy holds (the last state HAProxy confirmed) and on each change sends only the
+Obsidian remembers what HAProxy holds (the last state HAProxy confirmed) and on each change sends only the
 entries that differ, through the runtime API: `set map` for changed, `add map` for new and `del map` for removed
 entries. `add map` is only used for hostnames HAProxy does not have, because it would add a second entry for an
 existing one.
@@ -54,14 +54,14 @@ The commit is sent separately, only after every entry was added, so an incomplet
 Commands are joined with `;` into lines of up to 8 KB, one connection each, so a change costs a few commands
 regardless of how many routes there are.
 
-obsidian assumes it is the only one changing HAProxy's maps. Changes made directly through the runtime socket
+Obsidian assumes it is the only one changing HAProxy's maps. Changes made directly through the runtime socket
 are not detected.
 
 ### Map files
 
-The map files in `--run-dir` are written once, when obsidian starts, and HAProxy loads them as its initial
+The map files in `--run-dir` are written once, when Obsidian starts, and HAProxy loads them as its initial
 maps, so it routes correctly from the first connection on. They are not updated afterwards: nothing reads them
-again, because HAProxy is never reloaded and obsidian exits when HAProxy does. For the current routes, use
+again, because HAProxy is never reloaded and Obsidian exits when HAProxy does. For the current routes, use
 `GET /routes` or `show map` on the runtime socket.
 
 ## DNS
@@ -99,17 +99,17 @@ Webhooks are sent by HAProxy, not by the Go program
 The container runs two processes: `obsidian` and a single HAProxy process.
 
 - **No HAProxy master process.** HAProxy's master-worker mode exists for configuration reloads and for
-  supervising workers. obsidian never reloads, and it supervises HAProxy itself: if HAProxy exits, obsidian
+  supervising workers. Obsidian never reloads, and it supervises HAProxy itself: if HAProxy exits, Obsidian
   exits too, and the container is restarted.
 - **Explicit `maxconn`.** Without it, HAProxy derives its connection limit from the open file limit, which is
-  1,048,576 in many containers, and reserves memory for that many sockets up front. obsidian sets it to
+  1,048,576 in many containers, and reserves memory for that many sockets up front. Obsidian sets it to
   `--max-connections` (10,000 by default).
 - **Explicit `nbthread`.** HAProxy's default is one thread per CPU it may run on, which in a container is
-  every CPU of the node, because a CPU limit restricts CPU time, not which CPUs are used. obsidian uses the
+  every CPU of the node, because a CPU limit restricts CPU time, not which CPUs are used. Obsidian uses the
   container's CPU limit instead, and 1 thread without a limit. Minecraft connections are long-lived and carry
   little traffic, so extra threads cost memory and coordination without helping until one core is busy.
 
 ## Shutdown
 
-On SIGTERM, obsidian soft-stops HAProxy: it stops accepting new connections and lets connected players
+On SIGTERM, Obsidian soft-stops HAProxy: it stops accepting new connections and lets connected players
 continue for up to `--shutdown-timeout`, then exits.

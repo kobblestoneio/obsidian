@@ -1,8 +1,8 @@
-# obsidian
+# Obsidian
 
 Minecraft router: HAProxy carries all traffic, a Lua script inspects the handshake, and a Go wrapper manages
 HAProxy (config, route maps, REST API, process). Part of `github.com/kobblestoneio/` (see the `kobblestone`
-operator, which drives mc-router today and should be able to drive obsidian the same way).
+operator, which drives mc-router today and should be able to drive Obsidian the same way).
 
 Shell: Windows; Git Bash and PowerShell are available. `gh` may not be installed. HAProxy does not run on
 Windows: unit tests run anywhere, end-to-end tests need Linux (`docker build --target e2e .`).
@@ -22,7 +22,7 @@ Windows: unit tests run anywhere, end-to-end tests need Linux (`docker build --t
   fallback to the last good answer (`minecraft_dns_before/after`).
 - `internal/routes`: route table and host/backend validation. Hostnames are restricted to DNS characters, which
   is what keeps them safe inside runtime API commands; keep it that way.
-- `internal/metrics`: `/metrics` in the Prometheus text format, written by hand (no client library): obsidian's
+- `internal/metrics`: `/metrics` in the Prometheus text format, written by hand (no client library): Obsidian's
   metrics, the per-route stick table counters, then HAProxy's exporter read from its internal unix socket
   (`frontend metrics_internal`).
 - `internal/webhooks`: webhook model, validation, store, and the config file for `webhooks.lua`. Payloads
@@ -42,7 +42,7 @@ Windows: unit tests run anywhere, end-to-end tests need Linux (`docker build --t
   (`internal/cpulimit`): its defaults size it for the node (file limit, all CPUs), not for the container.
   `e2e/memory_test.go` guards this.
 - The map files in the run directory are written once at startup (HAProxy's initial maps) and go stale
-  afterwards on purpose: nothing reads them again, since HAProxy is never reloaded and obsidian exits with
+  afterwards on purpose: nothing reads them again, since HAProxy is never reloaded and Obsidian exits with
   it. Current state: `GET /routes`, or `show map` on the runtime socket.
 - Webhooks are sent by HAProxy (Lua), never by Go; Go only writes their config and passes route changes to
   Lua. Connection events come from the `minecraft_webhooks` filter: the response channel starts when the
