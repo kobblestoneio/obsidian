@@ -4,7 +4,7 @@ obsidian is a router for Minecraft servers. Players connect to a single address,
 to the right server based on the hostname they connected with: `survival.example.com` reaches your survival
 server, `creative.example.com` your creative server, all on port 25565.
 
-Player traffic is handled entirely by [HAProxy](https://www.haproxy.org/), a proven, high-performance proxy.
+Player traffic is handled entirely by [HAProxy](https://github.com/haproxy/haproxy), a proven, high-performance proxy.
 obsidian configures and manages it: you add and remove routes through a small REST API or command line flags,
 and HAProxy picks them up instantly without dropping connected players.
 
