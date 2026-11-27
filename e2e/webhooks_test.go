@@ -291,9 +291,13 @@ func TestObsidianWebhooks(t *testing.T) {
 	}
 
 	r.join(t, "none.example", "Steve", 767)()
-	rec.wait(t, "connection.failed", func(b map[string]any) bool {
+	failed := rec.wait(t, "connection.failed", func(b map[string]any) bool {
 		return is(b, "event", "connection.failed", "failure.reason", "no-route", "connection.hostname", "none.example")
 	})
+	// No route matched and there is no default route: the event names no route.
+	if failed.body["route"] != nil || failed.body["backend"] != nil {
+		t.Errorf("no-route failure names a route or backend: %s", failed.raw)
+	}
 
 	r.request(t, "PUT", "/api/v1/routes/new.example", fmt.Sprintf(`{"backend":%q}`, hold))
 	rec.wait(t, "route.created", func(b map[string]any) bool {

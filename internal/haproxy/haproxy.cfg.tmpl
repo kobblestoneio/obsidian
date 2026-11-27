@@ -50,7 +50,7 @@ frontend minecraft
     tcp-request content set-var(txn.mc_dst) var(txn.mc_host),map_str({{ .RoutesMap }}) if { var(txn.mc_host) -m found }
     tcp-request content set-var(txn.mc_route) var(txn.mc_host) if { var(txn.mc_dst) -m found }
     tcp-request content set-var(txn.mc_dst) str(default),map_str({{ .DefaultMap }}) unless { var(txn.mc_dst) -m found }
-    tcp-request content set-var(txn.mc_route) str(@default) unless { var(txn.mc_route) -m found }
+    tcp-request content set-var(txn.mc_route) str(@default) if { var(txn.mc_dst) -m found } !{ var(txn.mc_route) -m found }
     tcp-request content reject unless { var(txn.mc_dst) -m found }
     # Map values are "ip/<address>/<port>" or "dns/<name>/<port>". Names are resolved here, per connection,
     # through the resolvers' cache; the server below connects to the destination set from the result.
