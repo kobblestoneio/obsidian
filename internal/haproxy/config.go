@@ -36,6 +36,7 @@ type Params struct {
 	LuaFile        string
 	WebhooksScript string
 	WebhooksConfig string
+	MetricsSocket  string // internal Prometheus exporter, read by obsidian's /metrics
 	RoutesMap      string
 	DefaultMap     string
 
@@ -72,6 +73,7 @@ func (f Files) WebhooksConf() string  { return filepath.Join(f.Dir, "webhooks.co
 func (f Files) RoutesMap() string     { return filepath.Join(f.Dir, "routes.map") }
 func (f Files) DefaultMap() string    { return filepath.Join(f.Dir, "default.map") }
 func (f Files) RuntimeSocket() string { return filepath.Join(f.Dir, "haproxy.sock") }
+func (f Files) MetricsSocket() string { return filepath.Join(f.Dir, "metrics.sock") }
 
 // DefaultMaxRoutes bounds the per-route connection table. Entries are allocated on use, so the size only
 // caps how many routes get a connection count.

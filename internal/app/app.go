@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 	"github.com/kobblestoneio/obsidian/internal/config"
 	"github.com/kobblestoneio/obsidian/internal/cpulimit"
 	"github.com/kobblestoneio/obsidian/internal/haproxy"
+	"github.com/kobblestoneio/obsidian/internal/metrics"
 	"github.com/kobblestoneio/obsidian/internal/router"
 	"github.com/kobblestoneio/obsidian/internal/routes"
 	"github.com/kobblestoneio/obsidian/internal/webhooks"
@@ -122,6 +124,13 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 			Ready:    ready,
 			Token:    token,
 			Webhooks: hooks,
+			Metrics: metrics.Handler(metrics.Sources{
+				Table:    table,
+				Syncer:   syncer,
+				Webhooks: hooks,
+				HAProxy:  runtime,
+				Exporter: exporter(files.MetricsSocket()),
+			}),
 			Log:      log.With("component", "api").Error,
 			MCRouter: cfg.MCRouterAPI,
 		})
@@ -148,6 +157,34 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 		_ = srv.Shutdown(shutdownCtx)
 	}
 	return err
+}
+
+// exporter returns a function that fetches HAProxy's Prometheus exporter from its internal socket.
+func exporter(socket string) func(context.Context) (io.ReadCloser, error) {
+	client := &http.Client{
+		Timeout: 5 * time.Second,
+		Transport: &http.Transport{
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				var d net.Dialer
+				return d.DialContext(ctx, "unix", socket)
+			},
+		},
+	}
+	return func(ctx context.Context) (io.ReadCloser, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://haproxy/metrics", nil)
+		if err != nil {
+			return nil, err
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		if resp.StatusCode != http.StatusOK {
+			resp.Body.Close()
+			return nil, fmt.Errorf("haproxy exporter: %s", resp.Status)
+		}
+		return resp.Body, nil
+	}
 }
 
 // status answers the API's questions about HAProxy's state.
@@ -185,6 +222,7 @@ func params(cfg *config.Config, files haproxy.Files) haproxy.Params {
 		MetricsListen:        cfg.MetricsBinding,
 		RuntimeSocket:        files.RuntimeSocket(),
 		LuaFile:              files.Lua(),
+		MetricsSocket:        files.MetricsSocket(),
 		WebhooksScript:       files.WebhooksLua(),
 		WebhooksConfig:       files.WebhooksConf(),
 		RoutesMap:            files.RoutesMap(),

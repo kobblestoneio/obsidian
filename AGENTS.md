@@ -22,6 +22,9 @@ Windows: unit tests run anywhere, end-to-end tests need Linux (`docker build --t
   fallback to the last good answer (`minecraft_dns_before/after`).
 - `internal/routes`: route table and host/backend validation. Hostnames are restricted to DNS characters, which
   is what keeps them safe inside runtime API commands; keep it that way.
+- `internal/metrics`: `/metrics` in the Prometheus text format, written by hand (no client library): obsidian's
+  metrics, the per-route stick table counters, then HAProxy's exporter read from its internal unix socket
+  (`frontend metrics_internal`).
 - `internal/webhooks`: webhook model, validation, store, and the config file for `webhooks.lua`. Payloads
   are built in Lua: the `mc-router` format must stay identical to mc-router's `WebhookNotifierPayload`.
 - `internal/api`: REST API. `v1.go` is the native API (`/api/v1`, JSON errors, route status), `mcrouter.go`

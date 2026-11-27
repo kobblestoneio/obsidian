@@ -38,6 +38,43 @@ type Syncer struct {
 	// update a full replace. Written by the sync loop, read by Applied.
 	mu      sync.Mutex
 	applied *state
+	stats   SyncStats
+}
+
+// SyncStats count the syncs to HAProxy, for metrics.
+type SyncStats struct {
+	// Syncs per type ("changes" or "full") and result ("success" or "error").
+	Syncs map[[2]string]int64
+	// LastSuccess is the time HAProxy last confirmed the route table; zero before the first sync.
+	LastSuccess time.Time
+}
+
+// Stats returns a copy of the sync counters.
+func (s *Syncer) Stats() SyncStats {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return SyncStats{Syncs: maps.Clone(s.stats.Syncs), LastSuccess: s.stats.LastSuccess}
+}
+
+func (s *Syncer) record(mode string, err error) {
+	result := "success"
+	if err != nil {
+		result = "error"
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.stats.Syncs == nil {
+		s.stats.Syncs = map[[2]string]int64{}
+	}
+	s.stats.Syncs[[2]string{mode, result}]++
+	if err == nil {
+		s.stats.LastSuccess = time.Now()
+	}
+}
+
+// InSync reports whether HAProxy is known to hold the current route table.
+func (s *Syncer) InSync() bool {
+	return s.desired().equal(s.getApplied())
 }
 
 // Applied returns the encoded entries HAProxy holds (see Encode) and whether that state is known.
@@ -117,6 +154,7 @@ func (s *Syncer) apply(ctx context.Context) error {
 	} else {
 		mode, changed, err = "full", len(st.routes)+len(st.fallback), s.replace(ctx, st)
 	}
+	s.record(mode, err)
 	if err != nil {
 		return err
 	}

@@ -26,9 +26,11 @@ frontend minecraft
     bind {{ .Listen }}
     # Connection events for webhooks; does nothing while no webhook wants them.
     filter lua.minecraft_webhooks
-    # Current connections per route, read by obsidian ("show table minecraft"). The key is the route: its
-    # hostname, or @default (not a valid hostname) for the default route, so unknown hostnames add no keys.
-    stick-table type string len 256 size {{ .MaxRoutes }} expire 10m store conn_cur
+    # Counters per route, read by obsidian ("show table minecraft") for the API and metrics. The key is the
+    # route: its hostname, @default for the default route and @no-route for connections without one; @ is
+    # not valid in hostnames, so unknown hostnames add no keys. gpc0: logins, gpc1: status pings,
+    # gpc2: transfers. Entries of idle routes are kept for a day, so counters do not reset quickly.
+    stick-table type string len 256 size {{ .MaxRoutes }} expire 1d store conn_cur,conn_cnt,bytes_in_cnt,bytes_out_cnt,gpc(3)
     log-format "%ci:%cp [%tr] %ft host=%[var(txn.mc_host)] state=%[var(txn.mc_state)] protocol=%[var(txn.mc_protocol)] backend=%[var(txn.mc_dst)] ip=%[var(txn.mc_ip)] dns_stale=%[var(txn.mc_dns_stale)] %Tw/%Tc/%Tt %U/%B %ts %ac/%fc"
 {{- if .ConnectionRateLimit }}
     rate-limit sessions {{ .ConnectionRateLimit }}
@@ -51,6 +53,7 @@ frontend minecraft
     tcp-request content set-var(txn.mc_route) var(txn.mc_host) if { var(txn.mc_dst) -m found }
     tcp-request content set-var(txn.mc_dst) str(default),map_str({{ .DefaultMap }}) unless { var(txn.mc_dst) -m found }
     tcp-request content set-var(txn.mc_route) str(@default) if { var(txn.mc_dst) -m found } !{ var(txn.mc_route) -m found }
+    tcp-request content track-sc1 str(@no-route) unless { var(txn.mc_dst) -m found }
     tcp-request content reject unless { var(txn.mc_dst) -m found }
     # Map values are "ip/<address>/<port>" or "dns/<name>/<port>". Names are resolved here, per connection,
     # through the resolvers' cache; the server below connects to the destination set from the result.
@@ -64,6 +67,9 @@ frontend minecraft
     tcp-request content set-dst var(txn.mc_ip)
     tcp-request content set-dst-port var(txn.mc_dst),field(3,/)
     tcp-request content track-sc0 var(txn.mc_route)
+    tcp-request content sc-inc-gpc(0,0) if { var(txn.mc_state) -m int 2 }
+    tcp-request content sc-inc-gpc(1,0) if { var(txn.mc_state) -m int 1 } or { var(txn.mc_legacy) -m found }
+    tcp-request content sc-inc-gpc(2,0) if { var(txn.mc_state) -m int 3 }
     default_backend be_minecraft
 
 resolvers dns
@@ -81,6 +87,15 @@ resolvers dns
 
 backend be_minecraft
     server dynamic 0.0.0.0:0{{ if .UseProxyProtocol }} send-proxy-v2{{ end }}
+
+# Prometheus exporter for obsidian's /metrics on the API port; only reachable through this socket.
+frontend metrics_internal
+    mode http
+    bind unix@{{ .MetricsSocket }} mode 600
+    option dontlog-normal
+    timeout client 10s
+    http-request use-service prometheus-exporter if { path /metrics }
+    http-request return status 404
 {{- if .MetricsListen }}
 
 frontend metrics

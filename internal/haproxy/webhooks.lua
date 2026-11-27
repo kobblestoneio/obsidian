@@ -26,6 +26,18 @@ local want_connections, want_close = false, false
 local queue = core.queue()
 local dropped = 0
 
+-- Delivery counters per webhook id, reported by "obsidian webhooks stats" for obsidian's metrics. They are
+-- kept across config reloads, so they only grow while HAProxy runs.
+local stats = {}
+local function stat(id)
+    local s = stats[id]
+    if s == nil then
+        s = { succeeded = 0, failed = 0, dropped = 0 }
+        stats[id] = s
+    end
+    return s
+end
+
 function obsidian.want_player()
     return want_connections
 end
@@ -257,6 +269,8 @@ local EVENT_NAMES = { ["mc-router"] = MCROUTER_EVENT, obsidian = OBSIDIAN_EVENT 
 local function enqueue(w, body)
     if queue:size() >= QUEUE_LIMIT then
         dropped = dropped + 1
+        local s = stat(w.id)
+        s.dropped = s.dropped + 1
         if dropped % 1000 == 1 then
             core.Warning(string.format("webhooks: queue full, %d event(s) dropped so far", dropped))
         end
@@ -288,10 +302,15 @@ end
 local function send(job)
     local hc = core.httpclient()
     local res = hc:post({ url = job.url, headers = job.headers, body = job.body, timeout = job.timeout })
+    local s = stat(job.id)
     if res == nil or res.status == nil or res.status == 0 then
+        s.failed = s.failed + 1
         core.Warning(string.format("webhooks: %s: request to %s failed", job.id, job.url))
     elseif res.status >= 400 then
+        s.failed = s.failed + 1
         core.Warning(string.format("webhooks: %s: %s answered %d", job.id, job.url, res.status))
+    else
+        s.succeeded = s.succeeded + 1
     end
 end
 
@@ -301,6 +320,8 @@ for _ = 1, SENDERS do
             local job = queue:pop_wait()
             local ok, err = pcall(send, job)
             if not ok then
+                local s = stat(job.id)
+                s.failed = s.failed + 1
                 core.Warning("webhooks: " .. tostring(err))
             end
         end
@@ -391,6 +412,17 @@ core.register_cli({ "obsidian", "webhooks", "reload" }, "obsidian webhooks reloa
         end
         apply(list)
         applet:send(string.format("ok: %d webhook(s)\n", #list))
+    end)
+
+-- Output: "queue <n>", then "webhook <id> <succeeded> <failed> <dropped>" per configured webhook.
+core.register_cli({ "obsidian", "webhooks", "stats" }, "obsidian webhooks stats : webhook delivery counters",
+    function(applet)
+        local out = { string.format("queue %d", queue:size()) }
+        for _, w in ipairs(webhooks) do
+            local s = stat(w.id)
+            out[#out + 1] = string.format("webhook %s %d %d %d", w.id, s.succeeded, s.failed, s.dropped)
+        end
+        applet:send(table.concat(out, "\n") .. "\n")
     end)
 
 -- obsidian event route <created|updated|deleted> <hostname> <backend>

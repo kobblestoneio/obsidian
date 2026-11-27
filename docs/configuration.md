@@ -76,7 +76,7 @@ See [Webhooks](webhooks.md).
 
 | Flag | Default | Description |
 |---|---|---|
-| `--metrics-binding` | (off) | Address of HAProxy's Prometheus exporter at `/metrics`, for example `:8404` |
+| `--metrics-binding` | (off) | Address of HAProxy's own Prometheus exporter at `/metrics`, for example `:8404`. obsidian's [metrics](metrics.md), which include HAProxy's, are always at `/metrics` on the API address |
 | `--shutdown-timeout` | `30s` | On SIGTERM, time connected players get before they are disconnected. Keep it below your orchestrator's grace period |
 | `--haproxy-bin` | `haproxy` | HAProxy executable |
 | `--run-dir` | `/run/obsidian` | Directory for the generated HAProxy configuration and sockets |

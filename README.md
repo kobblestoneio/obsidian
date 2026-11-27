@@ -38,7 +38,7 @@ command line flags and REST API, so tools that manage mc-router can manage obsid
   the last known address if DNS fails briefly.
 - **Webhooks** for player connections and route changes, sent by HAProxy in the background, in obsidian's
   own format or mc-router's.
-- **Prometheus metrics** from HAProxy.
+- **Prometheus metrics** per route (players online, logins, pings, traffic) and from HAProxy.
 
 ## Quick start
 
@@ -69,9 +69,8 @@ Every option is a command line flag or an environment variable (`--api-binding` 
 |---|---|
 | `--mapping` | Routes as `hostname=backend`, separated by commas or newlines |
 | `--default` | Server for players whose hostname has no route |
-| `--api-binding` | Address for the REST API, for example `:8080` |
+| `--api-binding` | Address for the REST API and Prometheus metrics (`/metrics`), for example `:8080` |
 | `--api-token-file` | File with a token the REST API requires (`Authorization: Bearer <token>`) |
-| `--metrics-binding` | Address for Prometheus metrics, for example `:8404` |
 | `--receive-proxy-protocol` | Accept a PROXY protocol header, for example from a load balancer |
 | `--use-proxy-protocol` | Send the player's real address to servers with the PROXY protocol |
 
@@ -83,6 +82,7 @@ See [configuration](docs/configuration.md) for all options. The REST API is mean
 - [Configuration](docs/configuration.md): all options, DNS and resource settings
 - [REST API](docs/api.md): managing routes, compatibility with mc-router, the OpenAPI document
 - [Webhooks](docs/webhooks.md): events, payloads and delivery
+- [Metrics](docs/metrics.md): what `/metrics` reports
 - [Architecture](docs/architecture.md): how routing, route updates and DNS work inside
 - [Development](docs/development.md): building, testing and the roadmap
 

@@ -39,6 +39,8 @@ type Options struct {
 	MCRouter bool
 	// Webhooks enables /api/v1/webhooks; may be nil.
 	Webhooks *webhooks.Store
+	// Metrics serves GET /metrics (Prometheus); may be nil.
+	Metrics http.Handler
 }
 
 // Handler returns the API handler.
@@ -57,6 +59,9 @@ func Handler(o Options) http.Handler {
 		_, _ = w.Write(openAPISpec)
 	})
 
+	if o.Metrics != nil {
+		mux.Handle("GET /metrics", o.Metrics)
+	}
 	if o.Webhooks != nil {
 		registerWebhooks(mux, o.Webhooks)
 	}

@@ -194,6 +194,11 @@ Errors are JSON with a machine-readable code:
 | `unauthorized` | 401 | The bearer token is missing or wrong |
 | `token_unavailable` | 503 | obsidian cannot read its token file; no request is allowed until it can |
 
+## Metrics
+
+`GET /metrics` serves Prometheus metrics: per route, about the route table and webhooks, and HAProxy's. See
+[Metrics](metrics.md). It needs the token like the other endpoints.
+
 ## Health
 
 `GET /healthz` returns `200` when obsidian is ready to route players, and `503` while it is starting.

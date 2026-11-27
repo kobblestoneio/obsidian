@@ -179,47 +179,136 @@ func firstCommand(line string) string {
 	return line
 }
 
-// RouteTable is the frontend's stick table with the current connections per route.
+// RouteTable is the frontend's stick table with the counters per route.
 const RouteTable = "minecraft"
 
-// DefaultRouteKey is the key of connections that went to the default route.
-const DefaultRouteKey = "@default"
+// Keys of the route table that are not hostnames.
+const (
+	DefaultRouteKey = "@default"  // connections that went to the default route
+	NoRouteKey      = "@no-route" // connections without a route
+)
+
+// RouteCounters are the counters of one route table entry.
+type RouteCounters struct {
+	Current       int64 // open connections
+	Connections   int64 // connections since the entry was created
+	Logins        int64
+	StatusPings   int64
+	Transfers     int64
+	BytesReceived int64 // from players
+	BytesSent     int64 // to players
+}
 
 // Connections returns the current connections per route key (hostname, or DefaultRouteKey). Routes
 // without connections may be missing.
 func (r *Runtime) Connections(ctx context.Context) (map[string]int, error) {
+	counters, err := r.RouteCounters(ctx)
+	if err != nil {
+		return nil, err
+	}
+	conns := make(map[string]int, len(counters))
+	for k, c := range counters {
+		conns[k] = int(c.Current)
+	}
+	return conns, nil
+}
+
+// RouteCounters returns the counters per route key (hostname, DefaultRouteKey or NoRouteKey). Routes
+// without connections in the last day may be missing.
+func (r *Runtime) RouteCounters(ctx context.Context) (map[string]RouteCounters, error) {
 	out, err := r.Exec(ctx, "show table "+RouteTable)
 	if err != nil {
 		return nil, err
 	}
-	return parseConnections(out)
+	return parseRouteTable(out)
 }
 
-// parseConnections reads "show table" output, one entry per line:
-// "0x55d0c0: key=survival.example.com use=1 exp=599998 shard=0 conn_cur=1".
-func parseConnections(out string) (map[string]int, error) {
-	conns := map[string]int{}
+// parseRouteTable reads "show table" output, one entry per line:
+// "0x55d0c0: key=survival.example.com use=1 exp=599998 shard=0 conn_cnt=2 conn_cur=1 bytes_in_cnt=5
+// bytes_out_cnt=0 gpc0=2 gpc1=0 gpc2=0".
+func parseRouteTable(out string) (map[string]RouteCounters, error) {
+	entries := map[string]RouteCounters{}
 	lines := strings.Split(out, "\n")
 	if len(lines) == 0 || !strings.HasPrefix(lines[0], "# table: ") {
 		return nil, fmt.Errorf("show table: unexpected response %q", firstLine(out))
 	}
 	for _, line := range lines[1:] {
 		var key string
-		cur := -1
+		var c RouteCounters
 		for _, f := range strings.Fields(line) {
-			if v, ok := strings.CutPrefix(f, "key="); ok {
-				key = v
-			} else if v, ok := strings.CutPrefix(f, "conn_cur="); ok {
-				if n, err := strconv.Atoi(v); err == nil {
-					cur = n
-				}
+			name, value, ok := strings.Cut(f, "=")
+			if !ok {
+				continue
+			}
+			if name == "key" {
+				key = value
+				continue
+			}
+			n, err := strconv.ParseInt(value, 10, 64)
+			if err != nil {
+				continue
+			}
+			switch name {
+			case "conn_cur":
+				c.Current = n
+			case "conn_cnt":
+				c.Connections = n
+			case "bytes_in_cnt":
+				c.BytesReceived = n
+			case "bytes_out_cnt":
+				c.BytesSent = n
+			case "gpc0":
+				c.Logins = n
+			case "gpc1":
+				c.StatusPings = n
+			case "gpc2":
+				c.Transfers = n
 			}
 		}
-		if key != "" && cur >= 0 {
-			conns[key] = cur
+		if key != "" {
+			entries[key] = c
 		}
 	}
-	return conns, nil
+	return entries, nil
+}
+
+// WebhookStats are the delivery counters of one webhook, kept by webhooks.lua.
+type WebhookStats struct {
+	Succeeded int64
+	Failed    int64
+	Dropped   int64 // not sent because the queue was full
+}
+
+// WebhookStats returns the delivery counters per webhook id and the number of queued requests.
+func (r *Runtime) WebhookStats(ctx context.Context) (map[string]WebhookStats, int64, error) {
+	out, err := r.Exec(ctx, "obsidian webhooks stats")
+	if err != nil {
+		return nil, 0, err
+	}
+	return parseWebhookStats(out)
+}
+
+// parseWebhookStats reads "queue <n>" and "webhook <id> <succeeded> <failed> <dropped>" lines.
+func parseWebhookStats(out string) (map[string]WebhookStats, int64, error) {
+	stats := map[string]WebhookStats{}
+	var queue int64 = -1
+	for _, line := range strings.Split(out, "\n") {
+		f := strings.Fields(line)
+		switch {
+		case len(f) == 2 && f[0] == "queue":
+			queue, _ = strconv.ParseInt(f[1], 10, 64)
+		case len(f) == 5 && f[0] == "webhook":
+			var s WebhookStats
+			s.Succeeded, _ = strconv.ParseInt(f[2], 10, 64)
+			s.Failed, _ = strconv.ParseInt(f[3], 10, 64)
+			s.Dropped, _ = strconv.ParseInt(f[4], 10, 64)
+			stats[f[1]] = s
+		}
+	}
+	if queue < 0 {
+		return nil, 0, fmt.Errorf("obsidian webhooks stats: unexpected response %q", firstLine(out))
+	}
+	return stats, queue, nil
 }
 
 func firstLine(s string) string {

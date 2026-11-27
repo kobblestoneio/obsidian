@@ -45,7 +45,10 @@ func TestRenderConfig(t *testing.T) {
 			t.Errorf("config is missing %q:\n%s", want, out)
 		}
 	}
-	for _, unwanted := range []string{"parse-resolv-conf", "clients-to-allow", "reject unless { src", "frontend metrics"} {
+	if !strings.Contains(out, "frontend metrics_internal\n") {
+		t.Error("config is missing the internal metrics frontend")
+	}
+	for _, unwanted := range []string{"parse-resolv-conf", "clients-to-allow", "reject unless { src", "frontend metrics\n"} {
 		if strings.Contains(out, unwanted) {
 			t.Errorf("config unexpectedly contains %q", unwanted)
 		}
@@ -161,18 +164,32 @@ func TestExecBatchSplitsLongBatches(t *testing.T) {
 	}
 }
 
-func TestParseConnections(t *testing.T) {
+func TestParseRouteTable(t *testing.T) {
 	out := "# table: minecraft, type: string, size:100000, used:2\n" +
-		"0x55d0c0e8: key=survival.example.com use=2 exp=599998 shard=0 conn_cur=2\n" +
-		"0x55d0c1a0: key=@default use=0 exp=12000 shard=0 conn_cur=0\n\n"
-	got, err := parseConnections(out)
+		"0x55d0c0e8: key=survival.example.com use=2 exp=86398974 shard=0 conn_cnt=7 conn_cur=2 bytes_in_cnt=512 bytes_out_cnt=4096 gpc0=3 gpc1=4 gpc2=0\n" +
+		"0x55d0c1a0: key=@no-route use=0 exp=12000 shard=0 conn_cnt=5 conn_cur=0 bytes_in_cnt=0 bytes_out_cnt=0 gpc0=0 gpc1=0 gpc2=0\n\n"
+	got, err := parseRouteTable(out)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 2 || got["survival.example.com"] != 2 || got["@default"] != 0 {
-		t.Errorf("connections = %v", got)
+	want := RouteCounters{Current: 2, Connections: 7, Logins: 3, StatusPings: 4, BytesReceived: 512, BytesSent: 4096}
+	if len(got) != 2 || got["survival.example.com"] != want || got[NoRouteKey].Connections != 5 {
+		t.Errorf("counters = %+v", got)
 	}
-	if _, err := parseConnections("Unknown command.\n"); err == nil {
+	if _, err := parseRouteTable("Unknown command.\n"); err == nil {
+		t.Error("unexpected response accepted")
+	}
+}
+
+func TestParseWebhookStats(t *testing.T) {
+	stats, queue, err := parseWebhookStats("queue 3\nwebhook stats 10 2 1\nwebhook mc-router 5 0 0\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if queue != 3 || len(stats) != 2 || stats["stats"] != (WebhookStats{Succeeded: 10, Failed: 2, Dropped: 1}) {
+		t.Errorf("stats = %+v, queue = %d", stats, queue)
+	}
+	if _, _, err := parseWebhookStats("Unknown command.\n"); err == nil {
 		t.Error("unexpected response accepted")
 	}
 }

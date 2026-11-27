@@ -331,6 +331,19 @@ paths:
           description: The OpenAPI document.
           content:
             application/yaml: {}
+  /metrics:
+    get:
+      tags: [system]
+      summary: Prometheus metrics
+      description: obsidian's metrics (docs/metrics.md) followed by those of HAProxy's Prometheus exporter.
+      operationId: metrics
+      responses:
+        "200":
+          description: Metrics in the Prometheus text format.
+          content:
+            text/plain: {}
+        "401":
+          $ref: "#/components/responses/Unauthorized"
   /healthz:
     get:
       tags: [system]
