@@ -74,6 +74,12 @@ func RenderConfig(p Params) (string, error) {
 	return b.String(), nil
 }
 
+// mapFileHeader marks map files as the startup state; HAProxy ignores "#" lines in map files.
+const mapFileHeader = `# Written by obsidian at startup and loaded by HAProxy as its initial map.
+# Not updated afterwards: route changes go to HAProxy through the runtime API.
+# Current routes: obsidian's GET /routes, or "show map <file>" on the HAProxy runtime socket.
+`
+
 // WriteMap atomically writes a map file with one "key value" line per entry, sorted by key.
 func WriteMap(path string, entries map[string]string) error {
 	keys := make([]string, 0, len(entries))
@@ -82,6 +88,7 @@ func WriteMap(path string, entries map[string]string) error {
 	}
 	slices.Sort(keys)
 	var b strings.Builder
+	b.WriteString(mapFileHeader)
 	for _, k := range keys {
 		fmt.Fprintf(&b, "%s %s\n", k, entries[k])
 	}

@@ -18,7 +18,7 @@ handshake, and the Go wrapper only manages HAProxy.
              │  4. do-resolve (cached), Lua fallback to the last good answer      │
              │  5. set-dst / set-dst-port, server 0.0.0.0:0 connects there        │
              └──────────────────────────────▲─────────────────────────────────────┘
-                                            │ runtime API: prepare/add/commit map
+                                            │ runtime API: set/add/del map entries
              ┌──────────────────────────────┴─────────────────────────────────────┐
              │ obsidian (Go): REST API, flags/env, config, HAProxy supervision    │
              └────────────────────────────────────────────────────────────────────┘
@@ -31,9 +31,12 @@ handshake, and the Go wrapper only manages HAProxy.
   is rejected, as is a client that does not finish its handshake within `--handshake-timeout`.
 - **Routes are HAProxy maps, not backends.** `routes.map` maps hostname to `ip/<address>/<port>` or
   `dns/<name>/<port>`; a single
-  `server 0.0.0.0:0` connects to the destination set from the map. Route changes are atomic map swaps through
-  the runtime API (`prepare map` / `add map @ver` / `commit map`). **Adding, changing or removing routes never
-  reloads HAProxy**, so long-lived player connections are never left on old worker processes.
+  `server 0.0.0.0:0` connects to the destination set from the map. Route changes go through the runtime API
+  as only the entries that changed (`set map` / `add map` / `del map`, batched into few connections): one
+  change costs ~0.4 ms with 10,000 routes. Whenever HAProxy's state is not known for sure (after any failed
+  command), the next sync atomically replaces the whole map instead (`prepare map` / `add map @ver` /
+  `commit map`, ~90 ms for 10,000 routes). **Adding, changing or removing routes never reloads HAProxy**,
+  so long-lived player connections are never left on old worker processes.
 - **Backend names are resolved by HAProxy**, per connection, with `do-resolve` and a `resolvers` section
   (nameservers from `/etc/resolv.conf`, or `--dns-servers`). Answers are cached for `--dns-hold`, so address
   changes are picked up within that time. `do-resolve` itself fails as soon as DNS does, so a small Lua cache

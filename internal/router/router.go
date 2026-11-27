@@ -16,9 +16,12 @@ import (
 // DefaultKey is the key of the single entry in the default map.
 const DefaultKey = "default"
 
-// MapUpdater swaps the contents of an HAProxy map at runtime.
+// MapUpdater changes HAProxy maps at runtime.
 type MapUpdater interface {
+	// ReplaceMap atomically replaces all entries.
 	ReplaceMap(ctx context.Context, mapFile string, entries map[string]string) error
+	// UpdateMap applies changes relative to the current entries; on error the state is unknown.
+	UpdateMap(ctx context.Context, mapFile string, c haproxy.MapChanges) error
 }
 
 // Syncer writes the route table into HAProxy's maps. Backends are not resolved here: HAProxy resolves
@@ -30,6 +33,8 @@ type Syncer struct {
 	RetryDelay time.Duration
 	Log        *slog.Logger
 
+	// applied is what HAProxy holds; nil when unknown (after a failed update), which makes the next
+	// update a full replace.
 	applied *state
 }
 
@@ -42,8 +47,10 @@ func (s *state) equal(o *state) bool {
 	return o != nil && maps.Equal(s.routes, o.routes) && maps.Equal(s.fallback, o.fallback)
 }
 
-// WriteFiles writes the map files for the current table. Call it before HAProxy starts, so it loads the
-// routes with its configuration.
+// WriteFiles writes the map files for the current table. Call it once, before HAProxy starts: HAProxy loads
+// them as its initial maps, so it serves the routes from the first connection on. Later changes only go
+// through the runtime API; the files are not rewritten, because nothing reads them again (HAProxy is never
+// reloaded, and when it exits obsidian exits and starts over from its flags).
 func (s *Syncer) WriteFiles() error {
 	st := s.desired()
 	if err := s.writeFiles(st); err != nil {
@@ -79,19 +86,50 @@ func (s *Syncer) apply(ctx context.Context) error {
 	if st.equal(s.applied) {
 		return nil
 	}
-	// The files are written first, so a restart of HAProxy also picks up the new state.
-	if err := s.writeFiles(st); err != nil {
+	prev := s.applied
+	s.applied = nil // unknown until HAProxy confirmed every change
+	mode, changed, err := "changes", 0, error(nil)
+	if prev != nil {
+		changed, err = s.update(ctx, prev, st)
+	} else {
+		mode, changed, err = "full", len(st.routes)+len(st.fallback), s.replace(ctx, st)
+	}
+	if err != nil {
 		return err
 	}
+	s.applied = st
+	s.Log.Info("routes applied", "sync", mode, "changed", changed, "routes", len(st.routes), "default", st.fallback[DefaultKey])
+	return nil
+}
+
+// update sends only the entries that differ from what HAProxy holds.
+func (s *Syncer) update(ctx context.Context, prev, st *state) (int, error) {
+	changed := 0
+	for _, m := range []struct {
+		file     string
+		old, new map[string]string
+	}{
+		{s.Files.RoutesMap(), prev.routes, st.routes},
+		{s.Files.DefaultMap(), prev.fallback, st.fallback},
+	} {
+		c := haproxy.DiffMap(m.old, m.new)
+		if c.Empty() {
+			continue
+		}
+		if err := s.Runtime.UpdateMap(ctx, m.file, c); err != nil {
+			return 0, err
+		}
+		changed += len(c.Add) + len(c.Set) + len(c.Delete)
+	}
+	return changed, nil
+}
+
+// replace atomically replaces both maps; used whenever HAProxy's state is not known.
+func (s *Syncer) replace(ctx context.Context, st *state) error {
 	if err := s.Runtime.ReplaceMap(ctx, s.Files.RoutesMap(), st.routes); err != nil {
 		return err
 	}
-	if err := s.Runtime.ReplaceMap(ctx, s.Files.DefaultMap(), st.fallback); err != nil {
-		return err
-	}
-	s.Log.Info("routes applied", "routes", len(st.routes), "default", st.fallback[DefaultKey])
-	s.applied = st
-	return nil
+	return s.Runtime.ReplaceMap(ctx, s.Files.DefaultMap(), st.fallback)
 }
 
 func (s *Syncer) writeFiles(st *state) error {

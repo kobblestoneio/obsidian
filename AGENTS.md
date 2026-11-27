@@ -11,9 +11,12 @@ Windows: unit tests run anywhere, end-to-end tests need Linux (`docker build --t
 
 - `cmd/obsidian`: entry point. `internal/app` wires everything (also used by the e2e tests in-process).
 - `internal/haproxy`: `minecraft.lua` (handshake parser, embedded), `haproxy.cfg.tmpl` (embedded), runtime API
-  client (`ReplaceMap` = prepare/add/commit), process supervision.
-- `internal/router`: encodes backends as `ip/<addr>/<port>` or `dns/<name>/<port>` and swaps HAProxy's maps
-  when the table changes. It does no DNS: HAProxy resolves names per connection (`do-resolve`), with the Lua
+  client (`UpdateMap` = changed entries only, `ReplaceMap` = atomic prepare/add/commit, both via
+  `ExecBatch`: `;`-joined commands), process supervision.
+- `internal/router`: encodes backends as `ip/<addr>/<port>` or `dns/<name>/<port>` and sends HAProxy the
+  changed entries when the table changes. After any failed command the applied state counts as unknown and
+  the next sync is a full `ReplaceMap`; `add map` is only used for keys HAProxy does not hold (it would add
+  a duplicate). It does no DNS: HAProxy resolves names per connection (`do-resolve`), with the Lua
   fallback to the last good answer (`minecraft_dns_before/after`).
 - `internal/routes`: route table and host/backend validation. Hostnames are restricted to DNS characters, which
   is what keeps them safe inside runtime API commands; keep it that way.
@@ -26,7 +29,10 @@ Windows: unit tests run anywhere, end-to-end tests need Linux (`docker build --t
 - HAProxy runs as one process without a master (`-db`, no `-W`), with explicit `maxconn` and `nbthread`
   (`internal/cpulimit`): its defaults size it for the node (file limit, all CPUs), not for the container.
   `e2e/memory_test.go` guards this.
-- Route changes must not reload HAProxy (map swaps only). A reload leaves old workers alive for as long as
+- The map files in the run directory are written once at startup (HAProxy's initial maps) and go stale
+  afterwards on purpose: nothing reads them again, since HAProxy is never reloaded and obsidian exits with
+  it. Current state: `GET /routes`, or `show map` on the runtime socket.
+- Route changes must not reload HAProxy (runtime map updates only). A reload leaves old workers alive for as long as
   players stay connected. Changes to `haproxy.cfg` itself currently need a restart.
 - The Lua script must never consume or modify client data; it only peeks and sets `txn.mc_*` variables.
 - `do-resolve` ignores the resolvers' `hold nx/timeout/other` settings (those apply to servers only); stale

@@ -3,6 +3,7 @@ package haproxy
 import (
 	"bufio"
 	"context"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -57,7 +58,7 @@ func TestWriteMap(t *testing.T) {
 		t.Fatal(err)
 	}
 	b, _ := os.ReadFile(p)
-	if got := string(b); got != "a.example 10.0.0.1/25565\nb.example 10.0.0.2/25565\n" {
+	if got := string(b); got != mapFileHeader+"a.example 10.0.0.1/25565\nb.example 10.0.0.2/25565\n" {
 		t.Errorf("map = %q", got)
 	}
 }
@@ -97,14 +98,14 @@ func TestReplaceMap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"prepare map /m", "add map @7 /m a 1/1", "add map @7 /m b 2/1", "commit map @7 /m"}
+	want := []string{"prepare map /m", "add map @7 /m a 1/1;add map @7 /m b 2/1", "commit map @7 /m"}
 	if strings.Join(*cmds, "|") != strings.Join(want, "|") {
 		t.Errorf("commands = %q", *cmds)
 	}
 }
 
-func TestReplaceMapReportsErrors(t *testing.T) {
-	rt, _ := fakeRuntime(t, func(cmd string) string {
+func TestReplaceMapDoesNotCommitAfterFailedAdd(t *testing.T) {
+	rt, cmds := fakeRuntime(t, func(cmd string) string {
 		if strings.HasPrefix(cmd, "prepare map") {
 			return "New version created: 1\n"
 		}
@@ -112,5 +113,50 @@ func TestReplaceMapReportsErrors(t *testing.T) {
 	})
 	if err := rt.ReplaceMap(context.Background(), "/m", map[string]string{"a": "1/1"}); err == nil {
 		t.Fatal("expected error")
+	}
+	for _, c := range *cmds {
+		if strings.Contains(c, "commit") {
+			t.Errorf("committed after a failed add: %q", c)
+		}
+	}
+}
+
+func TestUpdateMap(t *testing.T) {
+	rt, cmds := fakeRuntime(t, func(string) string { return "\n" })
+	c := DiffMap(
+		map[string]string{"keep": "1", "change": "1", "gone": "1"},
+		map[string]string{"keep": "1", "change": "2", "new": "3"},
+	)
+	if err := rt.UpdateMap(context.Background(), "/m", c); err != nil {
+		t.Fatal(err)
+	}
+	want := "del map /m gone;set map /m change 2;add map /m new 3"
+	if len(*cmds) != 1 || (*cmds)[0] != want {
+		t.Errorf("commands = %q, want one line %q", *cmds, want)
+	}
+}
+
+func TestExecBatchSplitsLongBatches(t *testing.T) {
+	rt, lines := fakeRuntime(t, func(string) string { return "\n" })
+	var cmds []string
+	for i := range 2000 {
+		cmds = append(cmds, fmt.Sprintf("add map /run/obsidian/routes.map server-%04d.example.com dns/mc-%04d.minecraft.svc.cluster.local/25565", i, i))
+	}
+	if err := rt.ExecBatch(context.Background(), cmds); err != nil {
+		t.Fatal(err)
+	}
+	total := 0
+	for _, l := range *lines {
+		if len(l) > maxBatchLine {
+			t.Errorf("line of %d bytes exceeds %d", len(l), maxBatchLine)
+		}
+		total += strings.Count(l, ";") + 1
+	}
+	if total != len(cmds) {
+		t.Errorf("%d commands sent, want %d", total, len(cmds))
+	}
+	t.Logf("%d commands in %d connections", len(cmds), len(*lines))
+	if err := rt.ExecBatch(context.Background(), []string{"del map /m a;b"}); err == nil {
+		t.Error("command with ';' accepted")
 	}
 }
