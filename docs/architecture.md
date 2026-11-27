@@ -51,8 +51,8 @@ If any command fails, HAProxy's state counts as unknown, and the next sync repla
 `prepare map` creates a new version, `add map @<version>` fills it, and `commit map` makes it live in one step.
 The commit is sent separately, only after every entry was added, so an incomplete version never goes live.
 
-Commands are joined with `;` into lines of up to 8 KB, one connection each. With 10,000 routes, one change takes
-about 0.4 ms and a full replace about 90 ms.
+Commands are joined with `;` into lines of up to 8 KB, one connection each, so a change costs a few commands
+regardless of how many routes there are.
 
 obsidian assumes it is the only one changing HAProxy's maps. Changes made directly through the runtime socket
 are not detected.
@@ -84,21 +84,12 @@ The container runs two processes: `obsidian` and a single HAProxy process.
   supervising workers. obsidian never reloads, and it supervises HAProxy itself: if HAProxy exits, obsidian
   exits too, and the container is restarted.
 - **Explicit `maxconn`.** Without it, HAProxy derives its connection limit from the open file limit, which is
-  1,048,576 in many containers, and reserves about 65 MB for socket tables up front. obsidian sets it to
+  1,048,576 in many containers, and reserves memory for that many sockets up front. obsidian sets it to
   `--max-connections` (10,000 by default).
 - **Explicit `nbthread`.** HAProxy's default is one thread per CPU it may run on, which in a container is
   every CPU of the node, because a CPU limit restricts CPU time, not which CPUs are used. obsidian uses the
   container's CPU limit instead, and 1 thread without a limit. Minecraft connections are long-lived and carry
   little traffic, so extra threads cost memory and coordination without helping until one core is busy.
-
-Measured with simulated players (75 packets per second each), compared with mc-router 1.56.5:
-
-| | obsidian | mc-router |
-|---|---|---|
-| Memory, idle | 10.9 MiB | 7.6 MiB |
-| Memory, 200 connections | 16.1 MiB | 22.1 MiB |
-| CPU, 20 connections | 92m | 176m |
-| CPU, 200 connections | 572m | 1814m |
 
 ## Shutdown
 

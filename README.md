@@ -8,15 +8,18 @@ Player traffic is handled entirely by [HAProxy](https://www.haproxy.org/), a pro
 obsidian configures and manages it: you add and remove routes through a small REST API or command line flags,
 and HAProxy picks them up instantly without dropping connected players.
 
+obsidian can be a drop-in replacement for [mc-router](https://github.com/itzg/mc-router): it accepts the same
+command line flags and REST API, so tools that manage mc-router can manage obsidian. See
+[what is not supported yet](docs/api.md#compatibility-with-mc-router).
+
 > **Status:** early development. Expect changes.
 
 ## Features
 
 - **Hostname routing** for Java Edition 1.7 and newer, including server list pings and Forge/FML clients.
 - **Live route changes** through a REST API, applied without restarts or dropped connections.
-- **Drop-in for [mc-router](https://github.com/itzg/mc-router):** the same REST API and command line flags,
-  so existing setups and tools keep working.
-- **Lightweight:** about 12 MiB of memory, and less CPU than mc-router under load.
+- **Drop-in replacement for mc-router:** the same REST API and command line flags.
+- **Lightweight:** one small management process next to a single HAProxy process.
 - **PROXY protocol** in both directions, client allow and deny lists, connection rate limiting.
 - **Resilient DNS:** backends can be DNS names (for example Kubernetes Services); obsidian keeps routing to
   the last known address if DNS fails briefly.

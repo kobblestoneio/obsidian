@@ -52,9 +52,9 @@ Use fully qualified names. Search domains from `/etc/resolv.conf` are not applie
 | Flag | Default | Description |
 |---|---|---|
 | `--threads` | `0` (automatic) | Worker threads. Automatic uses the container's CPU limit, rounded up, and 1 without a limit |
-| `--max-connections` | `10000` | Maximum concurrent connections. Memory is reserved for this many (about 1 KB each) |
+| `--max-connections` | `10000` | Maximum concurrent connections. Memory for this many is reserved up front |
 
-One thread handles several hundred players. Give the container a CPU limit (or set `--threads`) for more.
+Give the container a CPU limit (or set `--threads`) when one CPU core is not enough for your players.
 
 ## Metrics, shutdown and internals
 
