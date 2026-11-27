@@ -8,6 +8,18 @@ Player traffic is handled entirely by [HAProxy](https://github.com/haproxy/hapro
 obsidian configures and manages it: you add and remove routes through a small REST API or command line flags,
 and HAProxy picks them up instantly without dropping connected players.
 
+```
+                     ┌─────────────────────────────────────────┐      ┌─► survival server
+  Players ─────────► │                 HAProxy                 │ ─────┼─► creative server
+  (one address)      │  read hostname → find route → forward   │      └─► lobby server
+                     └────────────────────▲────────────────────┘
+                                          │ route updates
+                     ┌────────────────────┴────────────────────┐
+  You or your tools ►│                obsidian                 │
+  (flags, REST API)  │    manages HAProxy, keeps routes live   │
+                     └─────────────────────────────────────────┘
+```
+
 obsidian can be a drop-in replacement for [mc-router](https://github.com/itzg/mc-router): it accepts the same
 command line flags and REST API, so tools that manage mc-router can manage obsidian. See
 [what is not supported yet](docs/api.md#compatibility-with-mc-router).
