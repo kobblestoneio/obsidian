@@ -113,6 +113,9 @@ func startRouter(t *testing.T, cfg *config.Config) *router {
 		}
 	}
 	cfg.ShutdownTimeout = time.Second
+	if cfg.MaxConnections == 0 {
+		cfg.MaxConnections = 10000
+	}
 	if cfg.DNSFamily == "" {
 		cfg.DNSFamily = "ipv4"
 	}

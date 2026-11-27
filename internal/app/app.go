@@ -66,7 +66,13 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	go syncer.Run(ctx)
+	go func() {
+		// Routes posted before HAProxy is up are in the map files it loads; changes after that need the
+		// runtime socket, so wait for it instead of failing the first update.
+		if waitReady(ctx, runtime) {
+			syncer.Run(ctx)
+		}
+	}()
 
 	var srv *http.Server
 	if cfg.APIBinding != "" {
@@ -99,6 +105,23 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 		_ = srv.Shutdown(shutdownCtx)
 	}
 	return err
+}
+
+// waitReady polls the runtime API until HAProxy answers. It returns false when ctx is cancelled.
+func waitReady(ctx context.Context, runtime *haproxy.Runtime) bool {
+	for {
+		c, cancel := context.WithTimeout(ctx, time.Second)
+		_, err := runtime.Exec(c, "show info")
+		cancel()
+		if err == nil {
+			return true
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
 }
 
 func params(cfg *config.Config, files haproxy.Files) haproxy.Params {

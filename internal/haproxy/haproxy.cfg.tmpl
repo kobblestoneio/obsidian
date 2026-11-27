@@ -6,9 +6,7 @@ global
     hard-stop-after {{ duration .ShutdownTimeout }}
     tune.lua.bool-sample-conversion normal
     lua-load {{ .LuaFile }}
-{{- if .MaxConnections }}
     maxconn {{ .MaxConnections }}
-{{- end }}
 
 defaults
     mode tcp

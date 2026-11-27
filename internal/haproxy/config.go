@@ -40,7 +40,7 @@ type Params struct {
 	ClientsToAllow       []string
 	ClientsToDeny        []string
 	ConnectionRateLimit  int
-	MaxConnections       int
+	MaxConnections       int // required: HAProxy's own default is derived from the file limit
 
 	DNSServers []string // "ip:port"; empty uses the nameservers from /etc/resolv.conf
 	DNSFamily  string   // "ipv4" or "ipv6": the address family preferred for backend names

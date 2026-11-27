@@ -73,7 +73,9 @@ func Parse(args []string, getenv func(string) string, output io.Writer) (*Config
 	fs.Var((*cidrList)(&c.ClientsToAllow), "clients-to-allow", "Only accept clients from these addresses/CIDRs")
 	fs.Var((*cidrList)(&c.ClientsToDeny), "clients-to-deny", "Reject clients from these addresses/CIDRs")
 	fs.IntVar(&c.ConnectionRateLimit, "connection-rate-limit", 0, "Maximum new connections per second (0 = unlimited)")
-	fs.IntVar(&c.MaxConnections, "max-connections", 0, "Maximum concurrent connections (0 = HAProxy's default)")
+	// Without a limit HAProxy derives one from the open file limit (often 1048576 in containers) and sizes
+	// its per-socket tables for it, which costs ~65 MB of memory up front.
+	fs.IntVar(&c.MaxConnections, "max-connections", 10000, "Maximum concurrent connections")
 
 	fs.Var((*durationValue)(&c.BackendDialTimeout), "backend-dial-timeout", "Timeout for connecting to a backend")
 	fs.Var((*durationValue)(&c.HandshakeTimeout), "handshake-timeout", "Time a client has to send its handshake")
@@ -115,6 +117,9 @@ func Parse(args []string, getenv func(string) string, output io.Writer) (*Config
 
 	if c.DNSFamily != "ipv4" && c.DNSFamily != "ipv6" {
 		return nil, fmt.Errorf("invalid dns-family %q, expected ipv4 or ipv6", c.DNSFamily)
+	}
+	if c.MaxConnections < 1 {
+		return nil, fmt.Errorf("invalid max-connections %d", c.MaxConnections)
 	}
 	if c.Port < 1 || c.Port > 65535 {
 		return nil, fmt.Errorf("invalid port %d", c.Port)

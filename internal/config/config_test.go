@@ -21,6 +21,9 @@ func TestParseEnvAndFlags(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if c.MaxConnections != 10000 {
+		t.Errorf("max-connections default = %d", c.MaxConnections)
+	}
 	if c.Port != 25570 {
 		t.Errorf("flag should win over env, port = %d", c.Port)
 	}
@@ -43,6 +46,7 @@ func TestParseRejectsInvalid(t *testing.T) {
 		{"--mapping", "nohost"},
 		{"--trusted-proxies", "not-an-ip"},
 		{"--port", "0"},
+		{"--max-connections", "0"},
 		{"--dns-servers", "dns.example"},
 		{"--dns-family", "any"},
 		{"extra"},

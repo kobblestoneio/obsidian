@@ -73,7 +73,7 @@ Every flag can also be set by environment variable: upper case, `-` replaced by 
 | `--use-proxy-protocol` | `false` | send PROXY v2 to backends |
 | `--clients-to-allow` / `--clients-to-deny` | | addresses/CIDRs, matched against the real client address |
 | `--connection-rate-limit` | `0` (unlimited) | new connections per second |
-| `--max-connections` | HAProxy default | concurrent connections |
+| `--max-connections` | `10000` | concurrent connections; HAProxy sizes its socket tables for this (~1 KB each) |
 | `--backend-dial-timeout` | `5s` | also accepts plain seconds |
 | `--handshake-timeout` | `5s` | |
 | `--idle-timeout` | `2m` | |
