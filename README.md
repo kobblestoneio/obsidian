@@ -42,7 +42,8 @@ handshake, and the Go wrapper only manages HAProxy.
   Connections that used a stale answer are logged with `dns_stale=1`.
   HAProxy does not apply `search` domains: use fully qualified names (`mc.minecraft.svc.cluster.local`, as the
   Kobblestone operator does) or Docker container names.
-- **The Go wrapper** renders `haproxy.cfg`, validates it (`haproxy -c`), runs HAProxy in master-worker mode,
+- **The Go wrapper** renders `haproxy.cfg`, validates it (`haproxy -c`), runs HAProxy as a single process
+  (no master: obsidian never reloads and supervises HAProxy itself),
   validates routes and swaps the maps, and serves the REST API. On SIGTERM HAProxy gets a soft
   stop: it stops accepting and lets connections finish for up to `--shutdown-timeout`.
 
@@ -73,6 +74,7 @@ Every flag can also be set by environment variable: upper case, `-` replaced by 
 | `--use-proxy-protocol` | `false` | send PROXY v2 to backends |
 | `--clients-to-allow` / `--clients-to-deny` | | addresses/CIDRs, matched against the real client address |
 | `--connection-rate-limit` | `0` (unlimited) | new connections per second |
+| `--threads` | `0` (automatic) | HAProxy threads; automatic = the container's CPU limit rounded up, 1 without a limit. HAProxy's own default (one per CPU of the node) wastes memory and adds cross-thread work for long-lived, low-rate Minecraft connections |
 | `--max-connections` | `10000` | concurrent connections; HAProxy sizes its socket tables for this (~1 KB each) |
 | `--backend-dial-timeout` | `5s` | also accepts plain seconds |
 | `--handshake-timeout` | `5s` | |

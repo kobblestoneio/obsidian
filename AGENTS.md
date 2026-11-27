@@ -23,6 +23,9 @@ Windows: unit tests run anywhere, end-to-end tests need Linux (`docker build --t
 ## Design rules
 
 - Nothing in Go touches player traffic. New data path features go into HAProxy config or Lua.
+- HAProxy runs as one process without a master (`-db`, no `-W`), with explicit `maxconn` and `nbthread`
+  (`internal/cpulimit`): its defaults size it for the node (file limit, all CPUs), not for the container.
+  `e2e/memory_test.go` guards this.
 - Route changes must not reload HAProxy (map swaps only). A reload leaves old workers alive for as long as
   players stay connected. Changes to `haproxy.cfg` itself currently need a restart.
 - The Lua script must never consume or modify client data; it only peeks and sets `txn.mc_*` variables.

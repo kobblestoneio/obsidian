@@ -21,6 +21,9 @@ func TestParseEnvAndFlags(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if c.Threads != 0 {
+		t.Errorf("threads default = %d, want 0 (automatic)", c.Threads)
+	}
 	if c.MaxConnections != 10000 {
 		t.Errorf("max-connections default = %d", c.MaxConnections)
 	}
@@ -47,6 +50,7 @@ func TestParseRejectsInvalid(t *testing.T) {
 		{"--trusted-proxies", "not-an-ip"},
 		{"--port", "0"},
 		{"--max-connections", "0"},
+		{"--threads", "-1"},
 		{"--dns-servers", "dns.example"},
 		{"--dns-family", "any"},
 		{"extra"},

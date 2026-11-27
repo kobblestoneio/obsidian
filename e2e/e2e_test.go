@@ -20,6 +20,7 @@ import (
 
 	"github.com/kobblestoneio/obsidian/internal/app"
 	"github.com/kobblestoneio/obsidian/internal/config"
+	"github.com/kobblestoneio/obsidian/internal/haproxy"
 )
 
 // backend accepts connections, reads what the client sent and answers with its name followed by the
@@ -92,8 +93,13 @@ func freePort(t *testing.T) int {
 }
 
 type router struct {
-	addr string
-	api  string
+	addr   string
+	api    string
+	runDir string
+}
+
+func (r *router) runtime() *haproxy.Runtime {
+	return &haproxy.Runtime{Address: haproxy.Files{Dir: r.runDir}.RuntimeSocket()}
 }
 
 func startRouter(t *testing.T, cfg *config.Config) *router {
@@ -137,7 +143,7 @@ func startRouter(t *testing.T, cfg *config.Config) *router {
 		}
 	})
 
-	r := &router{addr: fmt.Sprintf("127.0.0.1:%d", cfg.Port), api: "http://" + cfg.APIBinding}
+	r := &router{addr: fmt.Sprintf("127.0.0.1:%d", cfg.Port), api: "http://" + cfg.APIBinding, runDir: cfg.RunDir}
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		resp, err := http.Get(r.api + "/healthz")

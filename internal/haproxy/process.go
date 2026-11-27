@@ -17,11 +17,14 @@ func Check(ctx context.Context, bin, configFile string) error {
 	return nil
 }
 
-// Run starts HAProxy in master-worker mode in the foreground and waits for it to exit. When ctx is
+// Run starts HAProxy as a single process in the foreground and waits for it to exit. When ctx is
 // cancelled, HAProxy gets a soft-stop: it stops accepting connections and waits for the open ones to
 // close, at most for the configured hard-stop-after.
+//
+// There is no master process (-W): it exists for reloads and for supervising workers. obsidian never
+// reloads (routes are runtime map swaps) and supervises HAProxy itself, so it would only cost memory.
 func Run(ctx context.Context, bin string, files Files) error {
-	cmd := exec.Command(bin, "-W", "-db", "-S", files.MasterSocket(), "-f", files.Config())
+	cmd := exec.Command(bin, "-db", "-f", files.Config())
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	if err := cmd.Start(); err != nil {

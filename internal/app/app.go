@@ -13,6 +13,7 @@ import (
 
 	"github.com/kobblestoneio/obsidian/internal/api"
 	"github.com/kobblestoneio/obsidian/internal/config"
+	"github.com/kobblestoneio/obsidian/internal/cpulimit"
 	"github.com/kobblestoneio/obsidian/internal/haproxy"
 	"github.com/kobblestoneio/obsidian/internal/router"
 	"github.com/kobblestoneio/obsidian/internal/routes"
@@ -34,10 +35,12 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 	if err := os.MkdirAll(files.Dir, 0o755); err != nil {
 		return err
 	}
-	for _, sock := range []string{files.RuntimeSocket(), files.MasterSocket()} {
-		_ = os.Remove(sock) // left over from a previous run
+	_ = os.Remove(files.RuntimeSocket()) // left over from a previous run
+	p := params(cfg, files)
+	if p.Threads == 0 {
+		p.Threads = cpulimit.Threads()
 	}
-	rendered, err := haproxy.RenderConfig(params(cfg, files))
+	rendered, err := haproxy.RenderConfig(p)
 	if err != nil {
 		return fmt.Errorf("render haproxy.cfg: %w", err)
 	}
@@ -96,7 +99,7 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 		log.Info("api listening", "address", cfg.APIBinding)
 	}
 
-	log.Info("starting haproxy", "port", cfg.Port, "config", files.Config())
+	log.Info("starting haproxy", "port", cfg.Port, "threads", p.Threads, "max_connections", p.MaxConnections, "config", files.Config())
 	err = haproxy.Run(ctx, cfg.HAProxyBin, files)
 	cancel()
 	if srv != nil {
@@ -139,6 +142,7 @@ func params(cfg *config.Config, files haproxy.Files) haproxy.Params {
 		ClientsToDeny:        cfg.ClientsToDeny,
 		ConnectionRateLimit:  cfg.ConnectionRateLimit,
 		MaxConnections:       cfg.MaxConnections,
+		Threads:              cfg.Threads,
 		DNSServers:           cfg.DNSServers,
 		DNSFamily:            cfg.DNSFamily,
 		DNSHold:              cfg.DNSHold,

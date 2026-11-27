@@ -41,6 +41,7 @@ type Params struct {
 	ClientsToDeny        []string
 	ConnectionRateLimit  int
 	MaxConnections       int // required: HAProxy's own default is derived from the file limit
+	Threads              int // required: HAProxy's own default is one thread per CPU of the node
 
 	DNSServers []string // "ip:port"; empty uses the nameservers from /etc/resolv.conf
 	DNSFamily  string   // "ipv4" or "ipv6": the address family preferred for backend names
@@ -63,7 +64,6 @@ func (f Files) Lua() string           { return filepath.Join(f.Dir, "minecraft.l
 func (f Files) RoutesMap() string     { return filepath.Join(f.Dir, "routes.map") }
 func (f Files) DefaultMap() string    { return filepath.Join(f.Dir, "default.map") }
 func (f Files) RuntimeSocket() string { return filepath.Join(f.Dir, "haproxy.sock") }
-func (f Files) MasterSocket() string  { return filepath.Join(f.Dir, "master.sock") }
 
 // RenderConfig renders haproxy.cfg.
 func RenderConfig(p Params) (string, error) {
