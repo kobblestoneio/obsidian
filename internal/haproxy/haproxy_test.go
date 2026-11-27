@@ -1,0 +1,108 @@
+package haproxy
+
+import (
+	"bufio"
+	"context"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestRenderConfig(t *testing.T) {
+	out, err := RenderConfig(Params{
+		Listen: ":25565", RuntimeSocket: "/run/o/haproxy.sock", LuaFile: "/run/o/minecraft.lua",
+		RoutesMap: "/run/o/routes.map", DefaultMap: "/run/o/default.map",
+		ReceiveProxyProtocol: true, TrustedProxies: []string{"10.0.0.0/8", "127.0.0.1"},
+		UseProxyProtocol: true, ClientsToDeny: []string{"192.168.0.0/16"}, ConnectionRateLimit: 20,
+		DialTimeout: 1500 * time.Millisecond, HandshakeTimeout: 5 * time.Second,
+		IdleTimeout: 2 * time.Minute, ShutdownTimeout: 30 * time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"timeout connect 1500ms",
+		"timeout client 120s",
+		"rate-limit sessions 20",
+		"tcp-request connection expect-proxy layer4 if { src 10.0.0.0/8 127.0.0.1 }",
+		"tcp-request session reject if { src 192.168.0.0/16 }",
+		"map_str(/run/o/routes.map)",
+		"server dynamic 0.0.0.0:0 send-proxy-v2",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("config is missing %q:\n%s", want, out)
+		}
+	}
+	for _, unwanted := range []string{"clients-to-allow", "reject unless { src", "frontend metrics", "maxconn"} {
+		if strings.Contains(out, unwanted) {
+			t.Errorf("config unexpectedly contains %q", unwanted)
+		}
+	}
+}
+
+func TestWriteMap(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "routes.map")
+	if err := WriteMap(p, map[string]string{"b.example": "10.0.0.2/25565", "a.example": "10.0.0.1/25565"}); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(p)
+	if got := string(b); got != "a.example 10.0.0.1/25565\nb.example 10.0.0.2/25565\n" {
+		t.Errorf("map = %q", got)
+	}
+}
+
+// fakeRuntime answers like HAProxy's stats socket: one command per connection.
+func fakeRuntime(t *testing.T, answer func(cmd string) string) (*Runtime, *[]string) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	var cmds []string
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			line, _ := bufio.NewReader(c).ReadString('\n')
+			cmd := strings.TrimSuffix(line, "\n")
+			cmds = append(cmds, cmd)
+			_, _ = c.Write([]byte(answer(cmd)))
+			c.Close()
+		}
+	}()
+	return &Runtime{Network: "tcp", Address: ln.Addr().String()}, &cmds
+}
+
+func TestReplaceMap(t *testing.T) {
+	rt, cmds := fakeRuntime(t, func(cmd string) string {
+		if strings.HasPrefix(cmd, "prepare map") {
+			return "New version created: 7\n\n"
+		}
+		return "\n"
+	})
+	err := rt.ReplaceMap(context.Background(), "/m", map[string]string{"b": "2/1", "a": "1/1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"prepare map /m", "add map @7 /m a 1/1", "add map @7 /m b 2/1", "commit map @7 /m"}
+	if strings.Join(*cmds, "|") != strings.Join(want, "|") {
+		t.Errorf("commands = %q", *cmds)
+	}
+}
+
+func TestReplaceMapReportsErrors(t *testing.T) {
+	rt, _ := fakeRuntime(t, func(cmd string) string {
+		if strings.HasPrefix(cmd, "prepare map") {
+			return "New version created: 1\n"
+		}
+		return "Unknown map identifier. Please use #<id> or <file>.\n"
+	})
+	if err := rt.ReplaceMap(context.Background(), "/m", map[string]string{"a": "1/1"}); err == nil {
+		t.Fatal("expected error")
+	}
+}

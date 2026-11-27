@@ -1,0 +1,48 @@
+package config
+
+import (
+	"io"
+	"slices"
+	"testing"
+	"time"
+)
+
+func env(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
+
+func TestParseEnvAndFlags(t *testing.T) {
+	c, err := Parse([]string{"--port", "25570", "--backend-dial-timeout", "3"}, env(map[string]string{
+		"PORT":            "1",
+		"MAPPING":         "a.example=mc-a:25566,\nb.example=mc-b",
+		"API_BINDING":     ":8080",
+		"CLIENTS_TO_DENY": "10.0.0.0/8, 192.168.1.5",
+		"IDLE_TIMEOUT":    "90s",
+	}), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Port != 25570 {
+		t.Errorf("flag should win over env, port = %d", c.Port)
+	}
+	if c.BackendDialTimeout != 3*time.Second || c.IdleTimeout != 90*time.Second || c.HandshakeTimeout != 5*time.Second {
+		t.Errorf("durations: %v %v %v", c.BackendDialTimeout, c.IdleTimeout, c.HandshakeTimeout)
+	}
+	if c.Mapping["a.example"] != "mc-a:25566" || c.Mapping["b.example"] != "mc-b" || len(c.Mapping) != 2 {
+		t.Errorf("mapping = %v", c.Mapping)
+	}
+	if !slices.Equal(c.ClientsToDeny, []string{"10.0.0.0/8", "192.168.1.5"}) {
+		t.Errorf("clients-to-deny = %v", c.ClientsToDeny)
+	}
+}
+
+func TestParseRejectsInvalid(t *testing.T) {
+	for _, args := range [][]string{
+		{"--mapping", "nohost"},
+		{"--trusted-proxies", "not-an-ip"},
+		{"--port", "0"},
+		{"extra"},
+	} {
+		if _, err := Parse(args, env(nil), io.Discard); err == nil {
+			t.Errorf("Parse(%v) succeeded", args)
+		}
+	}
+}

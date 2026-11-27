@@ -1,0 +1,126 @@
+// Package app wires the route table, HAProxy and the API together.
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"time"
+
+	"github.com/kobblestoneio/obsidian/internal/api"
+	"github.com/kobblestoneio/obsidian/internal/config"
+	"github.com/kobblestoneio/obsidian/internal/haproxy"
+	"github.com/kobblestoneio/obsidian/internal/router"
+	"github.com/kobblestoneio/obsidian/internal/routes"
+)
+
+// Run starts HAProxy and the management API and blocks until ctx is cancelled or HAProxy exits.
+func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
+	table := routes.NewTable()
+	for host, backend := range cfg.Mapping {
+		if err := table.Set(host, backend); err != nil {
+			return fmt.Errorf("mapping: %w", err)
+		}
+	}
+	if err := table.SetDefault(cfg.Default); err != nil {
+		return fmt.Errorf("default: %w", err)
+	}
+
+	files := haproxy.Files{Dir: cfg.RunDir}
+	if err := os.MkdirAll(files.Dir, 0o755); err != nil {
+		return err
+	}
+	for _, sock := range []string{files.RuntimeSocket(), files.MasterSocket()} {
+		_ = os.Remove(sock) // left over from a previous run
+	}
+	rendered, err := haproxy.RenderConfig(params(cfg, files))
+	if err != nil {
+		return fmt.Errorf("render haproxy.cfg: %w", err)
+	}
+	if err := haproxy.WriteFileAtomic(files.Lua(), haproxy.LuaScript); err != nil {
+		return err
+	}
+	if err := haproxy.WriteFileAtomic(files.Config(), []byte(rendered)); err != nil {
+		return err
+	}
+
+	runtime := &haproxy.Runtime{Address: files.RuntimeSocket()}
+	syncer := &router.Syncer{
+		Table:      table,
+		Files:      files,
+		Runtime:    runtime,
+		Resolver:   net.DefaultResolver,
+		Refresh:    cfg.DNSRefresh,
+		RetryDelay: time.Second,
+		Log:        log.With("component", "router"),
+	}
+	if err := syncer.WriteFiles(ctx); err != nil {
+		return err
+	}
+	if err := haproxy.Check(ctx, cfg.HAProxyBin, files.Config()); err != nil {
+		return err
+	}
+
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	go syncer.Run(ctx)
+
+	var srv *http.Server
+	if cfg.APIBinding != "" {
+		ready := func() bool {
+			c, cancel := context.WithTimeout(ctx, time.Second)
+			defer cancel()
+			_, err := runtime.Exec(c, "show info")
+			return err == nil
+		}
+		srv = &http.Server{Addr: cfg.APIBinding, Handler: api.Handler(table, ready), ReadHeaderTimeout: 10 * time.Second}
+		ln, err := net.Listen("tcp", cfg.APIBinding)
+		if err != nil {
+			return fmt.Errorf("api: %w", err)
+		}
+		go func() {
+			if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				log.Error("api server failed", "error", err)
+				cancel()
+			}
+		}()
+		log.Info("api listening", "address", cfg.APIBinding)
+	}
+
+	log.Info("starting haproxy", "port", cfg.Port, "config", files.Config())
+	err = haproxy.Run(ctx, cfg.HAProxyBin, files)
+	cancel()
+	if srv != nil {
+		shutdownCtx, done := context.WithTimeout(context.Background(), 5*time.Second)
+		defer done()
+		_ = srv.Shutdown(shutdownCtx)
+	}
+	return err
+}
+
+func params(cfg *config.Config, files haproxy.Files) haproxy.Params {
+	return haproxy.Params{
+		Listen:               fmt.Sprintf(":%d", cfg.Port),
+		MetricsListen:        cfg.MetricsBinding,
+		RuntimeSocket:        files.RuntimeSocket(),
+		LuaFile:              files.Lua(),
+		RoutesMap:            files.RoutesMap(),
+		DefaultMap:           files.DefaultMap(),
+		ReceiveProxyProtocol: cfg.ReceiveProxyProtocol,
+		TrustedProxies:       cfg.TrustedProxies,
+		UseProxyProtocol:     cfg.UseProxyProtocol,
+		ClientsToAllow:       cfg.ClientsToAllow,
+		ClientsToDeny:        cfg.ClientsToDeny,
+		ConnectionRateLimit:  cfg.ConnectionRateLimit,
+		MaxConnections:       cfg.MaxConnections,
+		DialTimeout:          cfg.BackendDialTimeout,
+		HandshakeTimeout:     cfg.HandshakeTimeout,
+		IdleTimeout:          cfg.IdleTimeout,
+		ShutdownTimeout:      cfg.ShutdownTimeout,
+	}
+}

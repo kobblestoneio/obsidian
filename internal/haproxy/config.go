@@ -1,0 +1,114 @@
+// Package haproxy renders the HAProxy configuration, manages its map files and talks to the runtime API.
+package haproxy
+
+import (
+	_ "embed"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"text/template"
+	"time"
+)
+
+//go:embed minecraft.lua
+var LuaScript []byte
+
+//go:embed haproxy.cfg.tmpl
+var configTemplate string
+
+var tmpl = template.Must(template.New("haproxy.cfg").Funcs(template.FuncMap{
+	"join":     func(s []string) string { return strings.Join(s, " ") },
+	"duration": formatDuration,
+}).Parse(configTemplate))
+
+// Params are the static settings rendered into haproxy.cfg. Routes are not part of it: they live in map
+// files that are swapped at runtime, so route changes never need a reload.
+type Params struct {
+	Listen        string // bind address, e.g. ":25565"
+	MetricsListen string // Prometheus exporter bind address; empty disables it
+
+	RuntimeSocket string
+	LuaFile       string
+	RoutesMap     string
+	DefaultMap    string
+
+	ReceiveProxyProtocol bool
+	TrustedProxies       []string
+	UseProxyProtocol     bool
+	ClientsToAllow       []string
+	ClientsToDeny        []string
+	ConnectionRateLimit  int
+	MaxConnections       int
+
+	DialTimeout      time.Duration
+	HandshakeTimeout time.Duration
+	IdleTimeout      time.Duration
+	ShutdownTimeout  time.Duration
+}
+
+// Files lays out the generated files in a run directory.
+type Files struct {
+	Dir string
+}
+
+func (f Files) Config() string        { return filepath.Join(f.Dir, "haproxy.cfg") }
+func (f Files) Lua() string           { return filepath.Join(f.Dir, "minecraft.lua") }
+func (f Files) RoutesMap() string     { return filepath.Join(f.Dir, "routes.map") }
+func (f Files) DefaultMap() string    { return filepath.Join(f.Dir, "default.map") }
+func (f Files) RuntimeSocket() string { return filepath.Join(f.Dir, "haproxy.sock") }
+func (f Files) MasterSocket() string  { return filepath.Join(f.Dir, "master.sock") }
+
+// RenderConfig renders haproxy.cfg.
+func RenderConfig(p Params) (string, error) {
+	var b strings.Builder
+	if err := tmpl.Execute(&b, p); err != nil {
+		return "", err
+	}
+	return b.String(), nil
+}
+
+// WriteMap atomically writes a map file with one "key value" line per entry, sorted by key.
+func WriteMap(path string, entries map[string]string) error {
+	keys := make([]string, 0, len(entries))
+	for k := range entries {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	var b strings.Builder
+	for _, k := range keys {
+		fmt.Fprintf(&b, "%s %s\n", k, entries[k])
+	}
+	return WriteFileAtomic(path, []byte(b.String()))
+}
+
+// WriteFileAtomic writes data to a temporary file next to path and renames it into place.
+func WriteFileAtomic(path string, data []byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
+}
+
+// formatDuration renders a duration in HAProxy's time format (milliseconds, no fractions).
+func formatDuration(d time.Duration) string {
+	ms := d.Milliseconds()
+	switch {
+	case ms <= 0:
+		return "0"
+	case ms%1000 == 0:
+		return fmt.Sprintf("%ds", ms/1000)
+	default:
+		return fmt.Sprintf("%dms", ms)
+	}
+}

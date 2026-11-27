@@ -1,0 +1,171 @@
+// Package config parses obsidian's flags. Flag names follow mc-router's where the feature exists there,
+// and every flag can also be set by an environment variable: the upper-cased name with "-" replaced by "_"
+// (--api-binding -> API_BINDING). Command line flags take precedence.
+package config
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net/netip"
+	"strconv"
+	"strings"
+	"time"
+)
+
+type Config struct {
+	Port           int
+	APIBinding     string
+	MetricsBinding string
+
+	Mapping map[string]string
+	Default string
+
+	ReceiveProxyProtocol bool
+	TrustedProxies       []string
+	UseProxyProtocol     bool
+	ClientsToAllow       []string
+	ClientsToDeny        []string
+	ConnectionRateLimit  int
+	MaxConnections       int
+
+	BackendDialTimeout time.Duration
+	HandshakeTimeout   time.Duration
+	IdleTimeout        time.Duration
+	ShutdownTimeout    time.Duration
+	DNSRefresh         time.Duration
+
+	HAProxyBin string
+	RunDir     string
+	Debug      bool
+}
+
+// Parse parses args (without the program name), falling back to getenv for flags not given.
+func Parse(args []string, getenv func(string) string, output io.Writer) (*Config, error) {
+	c := &Config{
+		Mapping:            map[string]string{},
+		BackendDialTimeout: 5 * time.Second,
+		HandshakeTimeout:   5 * time.Second,
+		IdleTimeout:        2 * time.Minute,
+		ShutdownTimeout:    30 * time.Second,
+		DNSRefresh:         30 * time.Second,
+	}
+	fs := flag.NewFlagSet("obsidian", flag.ContinueOnError)
+	fs.SetOutput(output)
+
+	fs.IntVar(&c.Port, "port", 25565, "Port to accept Minecraft connections on")
+	fs.StringVar(&c.APIBinding, "api-binding", "", "Address for the REST API, e.g. :8080 (disabled when empty)")
+	fs.StringVar(&c.MetricsBinding, "metrics-binding", "", "Address for HAProxy's Prometheus exporter at /metrics, e.g. :8404 (disabled when empty)")
+
+	fs.Var(mappingValue(c.Mapping), "mapping", "Routes as host=backend, separated by commas or newlines")
+	fs.StringVar(&c.Default, "default", "", "Backend for clients whose hostname has no route")
+
+	fs.BoolVar(&c.ReceiveProxyProtocol, "receive-proxy-protocol", false, "Expect a PROXY protocol header from (trusted) clients")
+	fs.Var((*cidrList)(&c.TrustedProxies), "trusted-proxies", "Addresses/CIDRs allowed to send a PROXY header (all when empty)")
+	fs.BoolVar(&c.UseProxyProtocol, "use-proxy-protocol", false, "Send a PROXY protocol v2 header to backends")
+	fs.Var((*cidrList)(&c.ClientsToAllow), "clients-to-allow", "Only accept clients from these addresses/CIDRs")
+	fs.Var((*cidrList)(&c.ClientsToDeny), "clients-to-deny", "Reject clients from these addresses/CIDRs")
+	fs.IntVar(&c.ConnectionRateLimit, "connection-rate-limit", 0, "Maximum new connections per second (0 = unlimited)")
+	fs.IntVar(&c.MaxConnections, "max-connections", 0, "Maximum concurrent connections (0 = HAProxy's default)")
+
+	fs.Var((*durationValue)(&c.BackendDialTimeout), "backend-dial-timeout", "Timeout for connecting to a backend")
+	fs.Var((*durationValue)(&c.HandshakeTimeout), "handshake-timeout", "Time a client has to send its handshake")
+	fs.Var((*durationValue)(&c.IdleTimeout), "idle-timeout", "Close connections without traffic for this long")
+	fs.Var((*durationValue)(&c.ShutdownTimeout), "shutdown-timeout", "Time open connections get to finish on shutdown")
+	fs.Var((*durationValue)(&c.DNSRefresh), "dns-refresh", "Interval for re-resolving backend hostnames")
+
+	fs.StringVar(&c.HAProxyBin, "haproxy-bin", "haproxy", "HAProxy executable")
+	fs.StringVar(&c.RunDir, "run-dir", "/run/obsidian", "Directory for the generated configuration and sockets")
+	fs.BoolVar(&c.Debug, "debug", false, "Verbose logging")
+
+	if err := fs.Parse(args); err != nil {
+		return nil, err
+	}
+	if fs.NArg() > 0 {
+		return nil, fmt.Errorf("unexpected arguments: %v", fs.Args())
+	}
+
+	given := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
+	var errs []error
+	fs.VisitAll(func(f *flag.Flag) {
+		if given[f.Name] {
+			return
+		}
+		env := strings.ToUpper(strings.ReplaceAll(f.Name, "-", "_"))
+		if v := getenv(env); v != "" {
+			if err := fs.Set(f.Name, v); err != nil {
+				errs = append(errs, fmt.Errorf("%s: %w", env, err))
+			}
+		}
+	})
+	if err := errors.Join(errs...); err != nil {
+		return nil, err
+	}
+
+	if c.Port < 1 || c.Port > 65535 {
+		return nil, fmt.Errorf("invalid port %d", c.Port)
+	}
+	return c, nil
+}
+
+// mappingValue parses "host=backend" pairs. Backends are validated later by the route table.
+type mappingValue map[string]string
+
+func (m mappingValue) String() string { return "" }
+
+func (m mappingValue) Set(s string) error {
+	for _, entry := range strings.FieldsFunc(s, func(r rune) bool { return r == ',' || r == '\n' || r == '\r' }) {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			continue
+		}
+		host, backend, ok := strings.Cut(entry, "=")
+		if !ok || strings.TrimSpace(host) == "" || strings.TrimSpace(backend) == "" {
+			return fmt.Errorf("invalid mapping %q, expected host=backend", entry)
+		}
+		m[strings.TrimSpace(host)] = strings.TrimSpace(backend)
+	}
+	return nil
+}
+
+// cidrList parses comma-separated addresses and CIDRs.
+type cidrList []string
+
+func (l *cidrList) String() string { return strings.Join(*l, ",") }
+
+func (l *cidrList) Set(s string) error {
+	for _, part := range strings.Split(s, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		if p, err := netip.ParsePrefix(part); err == nil {
+			*l = append(*l, p.Masked().String())
+		} else if a, err := netip.ParseAddr(part); err == nil {
+			*l = append(*l, a.String())
+		} else {
+			return fmt.Errorf("invalid address or CIDR %q", part)
+		}
+	}
+	return nil
+}
+
+// durationValue accepts Go durations ("5s", "1m30s") and plain numbers as seconds.
+type durationValue time.Duration
+
+func (d *durationValue) String() string { return time.Duration(*d).String() }
+
+func (d *durationValue) Set(s string) error {
+	if n, err := strconv.Atoi(s); err == nil {
+		*d = durationValue(time.Duration(n) * time.Second)
+		return nil
+	}
+	v, err := time.ParseDuration(s)
+	if err != nil {
+		return err
+	}
+	*d = durationValue(v)
+	return nil
+}

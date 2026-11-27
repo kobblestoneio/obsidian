@@ -1,0 +1,7 @@
+/obsidian
+/obsidian.exe
+/dist/
+.idea/
+.vscode/
+*.test
+coverage.out
