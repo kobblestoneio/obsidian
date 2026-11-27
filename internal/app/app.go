@@ -17,6 +17,7 @@ import (
 	"github.com/kobblestoneio/obsidian/internal/haproxy"
 	"github.com/kobblestoneio/obsidian/internal/router"
 	"github.com/kobblestoneio/obsidian/internal/routes"
+	"github.com/kobblestoneio/obsidian/internal/webhooks"
 )
 
 // Run starts HAProxy and the management API and blocks until ctx is cancelled or HAProxy exits.
@@ -29,6 +30,15 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 	}
 	if err := table.SetDefault(cfg.Default); err != nil {
 		return fmt.Errorf("default: %w", err)
+	}
+
+	hooks := webhooks.NewStore()
+	initial, err := initialWebhooks(cfg)
+	if err != nil {
+		return err
+	}
+	if _, err := hooks.ReplaceAll(initial); err != nil {
+		return err
 	}
 
 	files := haproxy.Files{Dir: cfg.RunDir}
@@ -47,6 +57,9 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 	if err := haproxy.WriteFileAtomic(files.Lua(), haproxy.LuaScript); err != nil {
 		return err
 	}
+	if err := haproxy.WriteFileAtomic(files.WebhooksLua(), haproxy.WebhooksScript); err != nil {
+		return err
+	}
 	if err := haproxy.WriteFileAtomic(files.Config(), []byte(rendered)); err != nil {
 		return err
 	}
@@ -62,6 +75,13 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 	if err := syncer.WriteFiles(); err != nil {
 		return err
 	}
+	hookSync := &webhookSync{store: hooks, files: files, runtime: runtime, log: log.With("component", "webhooks")}
+	if err := hookSync.writeConfig(); err != nil {
+		return err
+	}
+	// Routes from the flags are the starting state, not changes; only later ones become webhook events.
+	events := newRouteEvents(hooks, runtime, log.With("component", "webhooks"))
+	table.OnChange(events.push)
 	if err := haproxy.Check(ctx, cfg.HAProxyBin, files.Config()); err != nil {
 		return err
 	}
@@ -73,6 +93,8 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 		// Routes posted before HAProxy is up are in the map files it loads; changes after that need the
 		// runtime socket, so wait for it instead of failing the first update.
 		if waitReady(ctx, runtime) {
+			go hookSync.run(ctx)
+			go events.run(ctx)
 			syncer.Run(ctx)
 		}
 	}()
@@ -99,6 +121,7 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 			Status:   status{syncer: syncer, runtime: runtime},
 			Ready:    ready,
 			Token:    token,
+			Webhooks: hooks,
 			Log:      log.With("component", "api").Error,
 			MCRouter: cfg.MCRouterAPI,
 		})
@@ -162,6 +185,8 @@ func params(cfg *config.Config, files haproxy.Files) haproxy.Params {
 		MetricsListen:        cfg.MetricsBinding,
 		RuntimeSocket:        files.RuntimeSocket(),
 		LuaFile:              files.Lua(),
+		WebhooksScript:       files.WebhooksLua(),
+		WebhooksConfig:       files.WebhooksConf(),
 		RoutesMap:            files.RoutesMap(),
 		DefaultMap:           files.DefaultMap(),
 		ReceiveProxyProtocol: cfg.ReceiveProxyProtocol,

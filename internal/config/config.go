@@ -15,12 +15,20 @@ import (
 )
 
 type Config struct {
-	Port           int
-	APIBinding     string
-	APIToken       string
-	APITokenFile   string
-	MCRouterAPI    bool
-	MetricsBinding string
+	Port         int
+	APIBinding   string
+	APIToken     string
+	APITokenFile string
+	MCRouterAPI  bool
+
+	// mc-router compatible webhook (--webhook-*), and obsidian's own (--webhooks-file).
+	WebhookURL         string
+	WebhookHeaders     map[string]string
+	WebhookRequireUser bool
+	WebhookTimeout     time.Duration
+	WebhookEvents      []string
+	WebhooksFile       string
+	MetricsBinding     string
 
 	Mapping map[string]string
 	Default string
@@ -60,6 +68,9 @@ func Parse(args []string, getenv func(string) string, output io.Writer) (*Config
 		DNSFamily:          "ipv4",
 		DNSHold:            10 * time.Second,
 		DNSStale:           time.Minute,
+		WebhookHeaders:     map[string]string{},
+		WebhookTimeout:     30 * time.Second,
+		WebhookEvents:      []string{"connect", "disconnect"},
 	}
 	fs := flag.NewFlagSet("obsidian", flag.ContinueOnError)
 	fs.SetOutput(output)
@@ -69,6 +80,13 @@ func Parse(args []string, getenv func(string) string, output io.Writer) (*Config
 	fs.StringVar(&c.APIToken, "api-token", "", "Bearer token required by the REST API (no authentication when empty)")
 	fs.StringVar(&c.APITokenFile, "api-token-file", "", "File with the bearer token, reread when it changes (e.g. a mounted Secret)")
 	fs.BoolVar(&c.MCRouterAPI, "mc-router-api", true, "Serve the mc-router compatible endpoints (/routes, /defaultRoute)")
+
+	fs.StringVar(&c.WebhookURL, "webhook-url", "", "mc-router compatible webhook: URL that receives connection and route events")
+	fs.Var(headersValue(c.WebhookHeaders), "webhook-headers", "mc-router compatible webhook: headers as key=value, comma-separated")
+	fs.BoolVar(&c.WebhookRequireUser, "webhook-require-user", false, "mc-router compatible webhook: only connection events with a player (no server list pings)")
+	fs.Var((*durationValue)(&c.WebhookTimeout), "webhook-timeout", "mc-router compatible webhook: timeout per request")
+	fs.Var((*listValue)(&c.WebhookEvents), "webhook-events", "mc-router compatible webhook: events, comma-separated (connect, disconnect, route-added, route-removed, default-route-set, default-route-removed)")
+	fs.StringVar(&c.WebhooksFile, "webhooks-file", "", "JSON file with webhooks to create at startup: {\"webhooks\": [...]}, as PUT /api/v1/webhooks")
 	fs.StringVar(&c.MetricsBinding, "metrics-binding", "", "Address for HAProxy's Prometheus exporter at /metrics, e.g. :8404 (disabled when empty)")
 
 	fs.Var(mappingValue(c.Mapping), "mapping", "Routes as host=backend, separated by commas or newlines")
@@ -157,6 +175,41 @@ func (m mappingValue) Set(s string) error {
 			return fmt.Errorf("invalid mapping %q, expected host=backend", entry)
 		}
 		m[strings.TrimSpace(host)] = strings.TrimSpace(backend)
+	}
+	return nil
+}
+
+// headersValue parses "key=value" pairs separated by commas.
+type headersValue map[string]string
+
+func (h headersValue) String() string { return "" }
+
+func (h headersValue) Set(s string) error {
+	for _, entry := range strings.Split(s, ",") {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			continue
+		}
+		k, v, ok := strings.Cut(entry, "=")
+		if !ok || strings.TrimSpace(k) == "" {
+			return fmt.Errorf("invalid header %q, expected key=value", entry)
+		}
+		h[strings.TrimSpace(k)] = strings.TrimSpace(v)
+	}
+	return nil
+}
+
+// listValue parses a comma-separated list; setting it replaces the default.
+type listValue []string
+
+func (l *listValue) String() string { return strings.Join(*l, ",") }
+
+func (l *listValue) Set(s string) error {
+	*l = nil
+	for _, part := range strings.Split(s, ",") {
+		if part = strings.TrimSpace(part); part != "" {
+			*l = append(*l, part)
+		}
 	}
 	return nil
 }

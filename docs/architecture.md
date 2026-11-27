@@ -76,6 +76,24 @@ failure for `--dns-hold`, so during an outage only one connection per hold perio
 
 `search` domains are not applied, so backend names must be fully qualified.
 
+## Webhooks
+
+Webhooks are sent by HAProxy, not by the Go program
+([`internal/haproxy/webhooks.lua`](../internal/haproxy/webhooks.lua)):
+
+- A Lua filter on the frontend follows each connection. The response channel starts when the backend
+  connection is established (`connection.opened`), and a connection that got no destination or never reached
+  its backend is a `connection.failed`. To see the end of a connection (`connection.closed`), the filter keeps
+  analysing the response channel until it closes; it does that only while a webhook wants close events.
+- The handshake action reads the player from the Login Start packet that follows a login handshake, while a
+  webhook wants connection events.
+- Route changes happen in the Go program, which passes them to Lua with a command on the runtime socket
+  (`obsidian event ...`).
+- Events go into a queue. Background tasks take them out and send them with HAProxy's HTTP client, so a
+  connection never waits for a receiver.
+- The Go program writes the webhook configuration to a file in `--run-dir` and asks Lua to read it again
+  (`obsidian webhooks reload`) when webhooks change.
+
 ## Processes and resources
 
 The container runs two processes: `obsidian` and a single HAProxy process.

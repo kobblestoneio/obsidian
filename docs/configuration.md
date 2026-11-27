@@ -59,6 +59,19 @@ Use fully qualified names. Search domains from `/etc/resolv.conf` are not applie
 
 Give the container a CPU limit (or set `--threads`) when one CPU core is not enough for your players.
 
+## Webhooks
+
+See [Webhooks](webhooks.md).
+
+| Flag | Default | Description |
+|---|---|---|
+| `--webhooks-file` | | JSON file with webhooks to create at startup, `{"webhooks": [...]}` |
+| `--webhook-url` | | mc-router compatible webhook: URL that receives events (creates the webhook `mc-router`) |
+| `--webhook-headers` | | Its headers, as `key=value` pairs separated by commas |
+| `--webhook-require-user` | `false` | Only send connection events with a player, not server list pings |
+| `--webhook-timeout` | `30s` | Timeout per request |
+| `--webhook-events` | `connect,disconnect` | Events, comma-separated: `connect`, `disconnect`, `route-added`, `route-removed`, `default-route-set`, `default-route-removed` |
+
 ## Metrics, shutdown and internals
 
 | Flag | Default | Description |

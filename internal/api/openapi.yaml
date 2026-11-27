@@ -22,6 +22,8 @@ tags:
     description: Hostnames and the servers players are sent to.
   - name: default route
     description: The server for players whose hostname has no route.
+  - name: webhooks
+    description: Receivers of events about connections and route changes.
   - name: system
     description: Health and this document.
 paths:
@@ -212,6 +214,112 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "404":
           $ref: "#/components/responses/NotFound"
+  /api/v1/webhooks:
+    get:
+      tags: [webhooks]
+      summary: List all webhooks
+      operationId: listWebhooks
+      responses:
+        "200":
+          description: All webhooks, sorted by id.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WebhookList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    put:
+      tags: [webhooks]
+      summary: Replace all webhooks
+      description: |
+        Replaces all webhooks in one step: webhooks not in the request are removed. The request is validated
+        as a whole; if any webhook is invalid, nothing changes. Send `"webhooks": []` to remove all.
+      operationId: replaceWebhooks
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WebhookList"
+      responses:
+        "200":
+          description: The webhooks after the change.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WebhookList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /api/v1/webhooks/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: "^[a-z0-9][a-z0-9_-]{0,63}$"
+        example: stats
+    get:
+      tags: [webhooks]
+      summary: Get a webhook
+      operationId: getWebhook
+      responses:
+        "200":
+          description: The webhook.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Webhook"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    put:
+      tags: [webhooks]
+      summary: Create or replace a webhook
+      operationId: putWebhook
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Webhook"
+            example:
+              url: https://hooks.example.com/minecraft
+              events: [connection.opened, connection.closed]
+              headers:
+                Authorization: Bearer secret
+              logins_only: true
+      responses:
+        "200":
+          description: The webhook was replaced; defaults are filled in.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Webhook"
+        "201":
+          description: The webhook was created; defaults are filled in.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Webhook"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    delete:
+      tags: [webhooks]
+      summary: Remove a webhook
+      operationId: deleteWebhook
+      responses:
+        "204":
+          description: The webhook was removed.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /api/v1/openapi.yaml:
     get:
       tags: [system]
@@ -300,6 +408,54 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Route"
+    Webhook:
+      type: object
+      required: [url]
+      description: An HTTP receiver of events; see docs/webhooks.md for events and payloads.
+      properties:
+        id:
+          type: string
+          description: Optional in requests (taken from the path); must match the path when given.
+          pattern: "^[a-z0-9][a-z0-9_-]{0,63}$"
+        url:
+          type: string
+          description: "`http://` or `https://` URL with a fully qualified hostname."
+          example: https://hooks.example.com/minecraft
+        format:
+          type: string
+          enum: [obsidian, mc-router]
+          default: obsidian
+          description: Payload format; `mc-router` matches mc-router's webhook.
+        events:
+          type: array
+          description: |
+            Events to send. `obsidian` format: connection.opened, connection.failed, connection.closed,
+            route.created, route.updated, route.deleted, default-route.set, default-route.deleted (default: the
+            three connection events). `mc-router` format: connect, disconnect, route-added, route-removed,
+            default-route-set, default-route-removed (default: connect, disconnect).
+          items:
+            type: string
+        headers:
+          type: object
+          additionalProperties:
+            type: string
+          description: Headers added to every request.
+        timeout:
+          type: string
+          default: 10s
+          description: Time a receiver has to answer each request, as a duration (1ms to 5m).
+        logins_only:
+          type: boolean
+          default: false
+          description: Leave out connection events without a player, such as server list pings.
+    WebhookList:
+      type: object
+      required: [webhooks]
+      properties:
+        webhooks:
+          type: array
+          items:
+            $ref: "#/components/schemas/Webhook"
     Error:
       type: object
       required: [error]
@@ -316,6 +472,8 @@ components:
                 - invalid_backend
                 - duplicate_hostname
                 - hostname_mismatch
+                - invalid_webhook
+                - id_mismatch
                 - not_found
                 - unauthorized
                 - token_unavailable

@@ -36,6 +36,8 @@ command line flags and REST API, so tools that manage mc-router can manage obsid
 - **PROXY protocol** in both directions, client allow and deny lists, connection rate limiting.
 - **Resilient DNS:** backends can be DNS names (for example Kubernetes Services); obsidian keeps routing to
   the last known address if DNS fails briefly.
+- **Webhooks** for player connections and route changes, sent by HAProxy in the background, in obsidian's
+  own format or mc-router's.
 - **Prometheus metrics** from HAProxy.
 
 ## Quick start
@@ -80,6 +82,7 @@ See [configuration](docs/configuration.md) for all options. The REST API is mean
 
 - [Configuration](docs/configuration.md): all options, DNS and resource settings
 - [REST API](docs/api.md): managing routes, compatibility with mc-router, the OpenAPI document
+- [Webhooks](docs/webhooks.md): events, payloads and delivery
 - [Architecture](docs/architecture.md): how routing, route updates and DNS work inside
 - [Development](docs/development.md): building, testing and the roadmap
 

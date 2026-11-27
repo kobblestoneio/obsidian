@@ -11,6 +11,7 @@ import (
 
 	"github.com/kobblestoneio/obsidian/internal/router"
 	"github.com/kobblestoneio/obsidian/internal/routes"
+	"github.com/kobblestoneio/obsidian/internal/webhooks"
 )
 
 // fakeStatus reports every route of the table as applied, with the given connections.
@@ -272,9 +273,50 @@ func TestOpenAPIDocument(t *testing.T) {
 		t.Errorf("openapi.yaml = %d %.40s", rec.Code, rec.Body)
 	}
 	// Every native endpoint is documented.
-	for _, path := range []string{"/api/v1/routes:", "/api/v1/routes/{hostname}:", "/api/v1/default-route:", "/healthz:"} {
+	for _, path := range []string{"/api/v1/routes:", "/api/v1/routes/{hostname}:", "/api/v1/default-route:", "/api/v1/webhooks:", "/api/v1/webhooks/{id}:", "/healthz:"} {
 		if !strings.Contains(rec.Body.String(), "\n  "+path+"\n") {
 			t.Errorf("openapi.yaml does not document %s", path)
 		}
+	}
+}
+
+func TestWebhooksAPI(t *testing.T) {
+	store := webhooks.NewStore()
+	h, _, _ := newHandler(Options{Webhooks: store})
+
+	rec := do(t, h, "PUT", "/api/v1/webhooks/stats", `{"url":"http://hooks.example.com/x","logins_only":true}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("PUT = %d %s", rec.Code, rec.Body)
+	}
+	got := decode[webhooks.Webhook](t, rec)
+	if got.ID != "stats" || got.Format != webhooks.FormatObsidian || len(got.Events) != 3 || !got.LoginsOnly {
+		t.Errorf("created = %+v", got)
+	}
+	if rec := do(t, h, "PUT", "/api/v1/webhooks/stats", `{"url":"http://hooks.example.com/y","timeout":"2s"}`); rec.Code != http.StatusOK {
+		t.Errorf("replace = %d", rec.Code)
+	}
+	if w, _ := store.Get("stats"); w.URL != "http://hooks.example.com/y" || w.LoginsOnly {
+		t.Errorf("replaced = %+v", w)
+	}
+	for _, tc := range []struct{ body, code string }{
+		{`{"url":"http://x","format":"slack"}`, "invalid_webhook"},
+		{`{"url":"http://x","events":["connect"]}`, "invalid_webhook"},
+		{`{"id":"other","url":"http://x"}`, "id_mismatch"},
+		{`{"url":"http://x","timeout":5}`, "invalid_request"},
+	} {
+		rec := do(t, h, "PUT", "/api/v1/webhooks/stats", tc.body)
+		if rec.Code != http.StatusBadRequest || errorCode(t, rec) != tc.code {
+			t.Errorf("PUT %s = %d %s, want %s", tc.body, rec.Code, rec.Body, tc.code)
+		}
+	}
+	list := decode[WebhookList](t, do(t, h, "PUT", "/api/v1/webhooks", `{"webhooks":[{"id":"a","url":"http://a"},{"id":"b","url":"http://b","format":"mc-router"}]}`))
+	if len(list.Webhooks) != 2 || list.Webhooks[1].Format != webhooks.FormatMCRouter {
+		t.Errorf("bulk = %+v", list)
+	}
+	if rec := do(t, h, "DELETE", "/api/v1/webhooks/a", ""); rec.Code != http.StatusNoContent {
+		t.Errorf("DELETE = %d", rec.Code)
+	}
+	if rec := do(t, h, "GET", "/api/v1/webhooks/a", ""); rec.Code != http.StatusNotFound {
+		t.Errorf("GET deleted = %d", rec.Code)
 	}
 }

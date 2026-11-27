@@ -9,11 +9,20 @@
 --   txn.mc_port      port the client connected with
 --   txn.mc_state     next state: 1 = status (server list ping), 2 = login, 3 = transfer
 --   txn.mc_legacy    set for a pre-1.7 server list ping (0xFE), which carries no usable hostname
+--   txn.mc_player_name, txn.mc_player_uuid
+--                    the player from the Login Start packet that follows a login handshake; only read
+--                    while a webhook needs it (obsidian.want_player), the UUID only when the client sent one
 --
 -- No variable is set for data that is not a Minecraft handshake; the frontend rejects those.
 
+-- Shared with webhooks.lua (both files run in the same Lua state).
+obsidian = obsidian or {}
+obsidian.want_player = obsidian.want_player or function() return false end
+
 local MAX_PACKET = 1100 -- Handshake: id + protocol + string(255 UTF-16 units, <= 1020 bytes) + port + state
 local MAX_HOST = 1020
+local MAX_LOGIN_PACKET = 4096 -- Login Start: name, and on 1.19-1.19.2 an optional public key and signature
+local PLAYER_WAIT_MS = 1000 -- how long to wait for Login Start after the handshake
 
 -- Reads a VarInt starting at pos (1-based). Returns value, next position; or nil, "short" when the data
 -- ends before the VarInt does; or nil, "bad" for a VarInt longer than 5 bytes.
@@ -37,7 +46,7 @@ local function varint(data, pos, last)
     return nil, "bad"
 end
 
--- Returns "ok", host, protocol, port, state | "more" | "legacy" | "invalid".
+-- Returns "ok", host, protocol, port, state, position after the packet | "more" | "legacy" | "invalid".
 local function parse(data)
     local n = #data
     if n == 0 then
@@ -88,7 +97,85 @@ local function parse(data)
     if state == nil then
         return "invalid"
     end
-    return "ok", host, protocol, port, state
+    return "ok", host, protocol, port, state, last + 1
+end
+
+local function format_uuid(raw)
+    local hex = raw:gsub(".", function(c) return string.format("%02x", c:byte()) end)
+    return hex:sub(1, 8) .. "-" .. hex:sub(9, 12) .. "-" .. hex:sub(13, 16) .. "-" .. hex:sub(17, 20) .. "-" ..
+        hex:sub(21, 32)
+end
+
+-- Parses the Login Start packet at pos. Returns "ok", name, uuid (nil when the client sent none) |
+-- "more" | "invalid". The layout depends on the protocol version, as in mc-router's DecodeLoginStart:
+-- 1.19-1.19.2 (759-760) may carry key and signature data, 1.19.2-1.20.1 (760-763) an optional UUID,
+-- and 1.20.2 (764) and later always a UUID.
+local function parse_login(data, pos, protocol)
+    local n = #data
+    if pos > n then
+        return "more"
+    end
+    local length, p = varint(data, pos, n)
+    if length == nil then
+        return p == "short" and "more" or "invalid"
+    end
+    if length < 1 or length > MAX_LOGIN_PACKET then
+        return "invalid"
+    end
+    local last = p + length - 1
+    if n < last then
+        return "more"
+    end
+    local id, namelen
+    id, p = varint(data, p, last)
+    if id ~= 0 then
+        return "invalid"
+    end
+    namelen, p = varint(data, p, last)
+    if namelen == nil or namelen < 1 or namelen > 64 or p + namelen - 1 > last then
+        return "invalid"
+    end
+    local name = data:sub(p, p + namelen - 1)
+    p = p + namelen
+
+    if protocol >= 759 and protocol <= 760 then
+        if p > last then
+            return "invalid"
+        end
+        local has_signature = data:byte(p) == 1
+        p = p + 1
+        if has_signature then
+            p = p + 8 -- expiry time
+            for _ = 1, 2 do -- public key, then signature
+                local size
+                size, p = varint(data, p, last)
+                if size == nil or size < 0 then
+                    return "invalid"
+                end
+                p = p + size
+            end
+            if p - 1 > last then
+                return "invalid"
+            end
+        end
+    end
+
+    local has_uuid = protocol >= 764
+    if protocol >= 760 and protocol < 764 then
+        if p > last then
+            return "invalid"
+        end
+        has_uuid = data:byte(p) == 1
+        p = p + 1
+    end
+    local uuid
+    if has_uuid then
+        if p + 15 > last then
+            return "invalid"
+        end
+        uuid = format_uuid(data:sub(p, p + 15))
+    end
+    return "ok", name, uuid
 end
 
 -- Forge appends "\0FML\0" (or FML2/FML3), some clients a trailing dot (absolute DNS name).
@@ -109,20 +196,21 @@ end
 -- Argument: the handshake timeout in milliseconds, equal to the frontend's tcp-request inspect-delay.
 core.register_action("minecraft_handshake", { "tcp-req" }, function(txn, timeout)
     local data = txn.req:data() or ""
-    local status, host, protocol, port, state = parse(data)
+    local status, host, protocol, port, state, rest = parse(data)
+
+    local priv = txn:get_priv()
+    if priv == nil then
+        priv = { started = now_ms() }
+        txn:set_priv(priv)
+    end
+    -- HAProxy calls the action again when more data arrives, and a last time when the inspect-delay
+    -- expires. That last call cannot yield, so waiting always stops just before it.
+    local function can_wait()
+        return txn.req:may_recv() and now_ms() - priv.started < tonumber(timeout) - 10
+    end
 
     if status == "more" then
-        local started = txn:get_priv()
-        if started == nil then
-            started = now_ms()
-            txn:set_priv(started)
-        end
-        -- HAProxy calls the action again when more data arrives, and a last time when the inspect-delay
-        -- expires. That last call cannot yield, so give up just before it.
-        if txn.req:may_recv() and now_ms() - started < tonumber(timeout) - 10 then
-            return act.YIELD
-        end
-        return act.CONTINUE
+        return can_wait() and act.YIELD or act.CONTINUE
     end
 
     if status == "ok" then
@@ -130,6 +218,21 @@ core.register_action("minecraft_handshake", { "tcp-req" }, function(txn, timeout
         txn:set_var("txn.mc_protocol", protocol)
         txn:set_var("txn.mc_port", port)
         txn:set_var("txn.mc_state", state)
+        if state == 2 and obsidian.want_player() then
+            local login, name, uuid = parse_login(data, rest, protocol)
+            if login == "more" then
+                -- Clients send Login Start right after the handshake; wait for it only briefly.
+                priv.handshake_done = priv.handshake_done or now_ms()
+                if can_wait() and now_ms() - priv.handshake_done < PLAYER_WAIT_MS then
+                    return act.YIELD
+                end
+            elseif login == "ok" then
+                txn:set_var("txn.mc_player_name", name)
+                if uuid then
+                    txn:set_var("txn.mc_player_uuid", uuid)
+                end
+            end
+        end
     elseif status == "legacy" then
         txn:set_var("txn.mc_legacy", true)
     end

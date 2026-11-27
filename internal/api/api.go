@@ -10,6 +10,7 @@ import (
 	"net/http"
 
 	"github.com/kobblestoneio/obsidian/internal/routes"
+	"github.com/kobblestoneio/obsidian/internal/webhooks"
 )
 
 //go:embed openapi.yaml
@@ -36,6 +37,8 @@ type Options struct {
 	Log func(msg string, args ...any)
 	// MCRouter enables the mc-router compatible endpoints (/routes, /defaultRoute).
 	MCRouter bool
+	// Webhooks enables /api/v1/webhooks; may be nil.
+	Webhooks *webhooks.Store
 }
 
 // Handler returns the API handler.
@@ -54,6 +57,9 @@ func Handler(o Options) http.Handler {
 		_, _ = w.Write(openAPISpec)
 	})
 
+	if o.Webhooks != nil {
+		registerWebhooks(mux, o.Webhooks)
+	}
 	registerV1(mux, o)
 	if o.MCRouter {
 		registerMCRouter(mux, o.Table)

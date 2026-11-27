@@ -153,6 +153,26 @@ curl -X DELETE localhost:8080/api/v1/default-route                           # r
 It has the same `status` as a route; `connections` counts all players who reached it, whatever hostname
 they used.
 
+## Webhooks
+
+Webhooks send events about connections and route changes to an HTTP receiver. See [Webhooks](webhooks.md) for
+the events, payloads and delivery.
+
+```sh
+curl localhost:8080/api/v1/webhooks                                   # list
+curl localhost:8080/api/v1/webhooks/stats                             # get one (404 if none)
+curl -X PUT localhost:8080/api/v1/webhooks/stats -d '{"url": "https://hooks.example.com/minecraft"}'
+curl -X DELETE localhost:8080/api/v1/webhooks/stats                   # remove
+curl -X PUT localhost:8080/api/v1/webhooks -d '{"webhooks": [...]}'   # replace all
+```
+
+`PUT /api/v1/webhooks/{id}` returns the webhook with its defaults filled in, with `201` if it was created and
+`200` if it replaced one. `PUT /api/v1/webhooks` replaces all webhooks in one step and is checked as a whole,
+like the bulk replace of routes. Invalid webhooks are rejected with `invalid_webhook`.
+
+`GET` returns webhooks including their header values, which may contain secrets: another reason to restrict
+access to the API.
+
 ## Errors
 
 Errors are JSON with a machine-readable code:
@@ -168,6 +188,8 @@ Errors are JSON with a machine-readable code:
 | `invalid_backend` | 400 | The backend is not a valid `host[:port]` |
 | `duplicate_hostname` | 400 | A list contains the same hostname twice |
 | `hostname_mismatch` | 400 | The hostname in the body differs from the one in the path |
+| `invalid_webhook` | 400 | A webhook is invalid: id, URL, format, events, headers or timeout |
+| `id_mismatch` | 400 | The webhook id in the body differs from the one in the path |
 | `not_found` | 404 | The route or endpoint does not exist |
 | `unauthorized` | 401 | The bearer token is missing or wrong |
 | `token_unavailable` | 503 | obsidian cannot read its token file; no request is allowed until it can |

@@ -15,6 +15,9 @@ import (
 //go:embed minecraft.lua
 var LuaScript []byte
 
+//go:embed webhooks.lua
+var WebhooksScript []byte
+
 //go:embed haproxy.cfg.tmpl
 var configTemplate string
 
@@ -29,10 +32,12 @@ type Params struct {
 	Listen        string // bind address, e.g. ":25565"
 	MetricsListen string // Prometheus exporter bind address; empty disables it
 
-	RuntimeSocket string
-	LuaFile       string
-	RoutesMap     string
-	DefaultMap    string
+	RuntimeSocket  string
+	LuaFile        string
+	WebhooksScript string
+	WebhooksConfig string
+	RoutesMap      string
+	DefaultMap     string
 
 	ReceiveProxyProtocol bool
 	TrustedProxies       []string
@@ -62,6 +67,8 @@ type Files struct {
 
 func (f Files) Config() string        { return filepath.Join(f.Dir, "haproxy.cfg") }
 func (f Files) Lua() string           { return filepath.Join(f.Dir, "minecraft.lua") }
+func (f Files) WebhooksLua() string   { return filepath.Join(f.Dir, "webhooks.lua") }
+func (f Files) WebhooksConf() string  { return filepath.Join(f.Dir, "webhooks.conf.lua") }
 func (f Files) RoutesMap() string     { return filepath.Join(f.Dir, "routes.map") }
 func (f Files) DefaultMap() string    { return filepath.Join(f.Dir, "default.map") }
 func (f Files) RuntimeSocket() string { return filepath.Join(f.Dir, "haproxy.sock") }

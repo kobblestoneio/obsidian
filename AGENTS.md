@@ -10,7 +10,9 @@ Windows: unit tests run anywhere, end-to-end tests need Linux (`docker build --t
 ## Layout
 
 - `cmd/obsidian`: entry point. `internal/app` wires everything (also used by the e2e tests in-process).
-- `internal/haproxy`: `minecraft.lua` (handshake parser, embedded), `haproxy.cfg.tmpl` (embedded), runtime API
+- `internal/haproxy`: `minecraft.lua` (handshake and Login Start parser, embedded), `webhooks.lua` (webhooks:
+  a filter for connection events, `obsidian event` / `obsidian webhooks reload` runtime commands, a queue and
+  sender tasks using `core.httpclient`; its config is the Lua table `internal/webhooks.RenderLua` writes), `haproxy.cfg.tmpl` (embedded), runtime API
   client (`UpdateMap` = changed entries only, `ReplaceMap` = atomic prepare/add/commit, both via
   `ExecBatch`: `;`-joined commands), process supervision.
 - `internal/router`: encodes backends as `ip/<addr>/<port>` or `dns/<name>/<port>` and sends HAProxy the
@@ -20,6 +22,8 @@ Windows: unit tests run anywhere, end-to-end tests need Linux (`docker build --t
   fallback to the last good answer (`minecraft_dns_before/after`).
 - `internal/routes`: route table and host/backend validation. Hostnames are restricted to DNS characters, which
   is what keeps them safe inside runtime API commands; keep it that way.
+- `internal/webhooks`: webhook model, validation, store, and the config file for `webhooks.lua`. Payloads
+  are built in Lua: the `mc-router` format must stay identical to mc-router's `WebhookNotifierPayload`.
 - `internal/api`: REST API. `v1.go` is the native API (`/api/v1`, JSON errors, route status), `mcrouter.go`
   the mc-router compatible endpoints over the same table (bodies and plain-text errors as mc-router; keep
   them unchanged), `openapi.yaml` the embedded spec of `/api/v1` (update it with every API change).
@@ -37,6 +41,10 @@ Windows: unit tests run anywhere, end-to-end tests need Linux (`docker build --t
 - The map files in the run directory are written once at startup (HAProxy's initial maps) and go stale
   afterwards on purpose: nothing reads them again, since HAProxy is never reloaded and obsidian exits with
   it. Current state: `GET /routes`, or `show map` on the runtime socket.
+- Webhooks are sent by HAProxy (Lua), never by Go; Go only writes their config and passes route changes to
+  Lua. Connection events come from the `minecraft_webhooks` filter: the response channel starts when the
+  backend connection is established, and its end marks the disconnect only while the filter holds a data
+  filter on it (`register_data_filter`), which is done only when some webhook wants close events.
 - Route changes must not reload HAProxy (runtime map updates only). A reload leaves old workers alive for as long as
   players stay connected. Changes to `haproxy.cfg` itself currently need a restart.
 - The Lua script must never consume or modify client data; it only peeks and sets `txn.mc_*` variables.

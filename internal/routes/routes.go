@@ -26,11 +26,26 @@ type Table struct {
 	routes   map[string]string
 	fallback string
 	changed  chan struct{}
+	onChange func(Change)
+}
+
+// Change describes one modification of the table.
+type Change struct {
+	// Default is set for the default route; Host is empty then.
+	Default bool
+	// Action is "created", "updated" or "deleted" for routes, "set" or "deleted" for the default route.
+	Action  string
+	Host    string
+	Backend string // the new backend; the removed one for deletions
 }
 
 func NewTable() *Table {
 	return &Table{routes: map[string]string{}, changed: make(chan struct{}, 1)}
 }
+
+// OnChange registers fn to be called for every change, after the table is updated. Set it before the
+// table is used; fn must not block.
+func (t *Table) OnChange(fn func(Change)) { t.onChange = fn }
 
 // Changed returns a channel that receives a value after the table changed. Changes are coalesced.
 func (t *Table) Changed() <-chan struct{} { return t.changed }
@@ -39,6 +54,15 @@ func (t *Table) notify() {
 	select {
 	case t.changed <- struct{}{}:
 	default:
+	}
+}
+
+func (t *Table) report(changes []Change) {
+	if t.onChange == nil {
+		return
+	}
+	for _, c := range changes {
+		t.onChange(c)
 	}
 }
 
@@ -53,11 +77,19 @@ func (t *Table) Set(host, backend string) error {
 		return err
 	}
 	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.routes[h] != b {
-		t.routes[h] = b
-		t.notify()
+	old, existed := t.routes[h]
+	if existed && old == b {
+		t.mu.Unlock()
+		return nil
 	}
+	t.routes[h] = b
+	t.notify()
+	t.mu.Unlock()
+	action := "created"
+	if existed {
+		action = "updated"
+	}
+	t.report([]Change{{Action: action, Host: h, Backend: b}})
 	return nil
 }
 
@@ -68,12 +100,15 @@ func (t *Table) Delete(host string) bool {
 		return false
 	}
 	t.mu.Lock()
-	defer t.mu.Unlock()
-	if _, ok := t.routes[h]; !ok {
+	old, ok := t.routes[h]
+	if !ok {
+		t.mu.Unlock()
 		return false
 	}
 	delete(t.routes, h)
 	t.notify()
+	t.mu.Unlock()
+	t.report([]Change{{Action: "deleted", Host: h, Backend: old}})
 	return true
 }
 
@@ -87,10 +122,18 @@ func (t *Table) SetDefault(backend string) error {
 		}
 	}
 	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.fallback != b {
-		t.fallback = b
-		t.notify()
+	old := t.fallback
+	if old == b {
+		t.mu.Unlock()
+		return nil
+	}
+	t.fallback = b
+	t.notify()
+	t.mu.Unlock()
+	if b == "" {
+		t.report([]Change{{Default: true, Action: "deleted", Backend: old}})
+	} else {
+		t.report([]Change{{Default: true, Action: "set", Backend: b}})
 	}
 	return nil
 }
@@ -126,11 +169,27 @@ func (t *Table) ReplaceAll(routes map[string]string) error {
 		next[h] = b
 	}
 	t.mu.Lock()
-	defer t.mu.Unlock()
-	if !maps.Equal(t.routes, next) {
-		t.routes = next
-		t.notify()
+	if maps.Equal(t.routes, next) {
+		t.mu.Unlock()
+		return nil
 	}
+	var changes []Change
+	for h, b := range next {
+		if old, ok := t.routes[h]; !ok {
+			changes = append(changes, Change{Action: "created", Host: h, Backend: b})
+		} else if old != b {
+			changes = append(changes, Change{Action: "updated", Host: h, Backend: b})
+		}
+	}
+	for h, old := range t.routes {
+		if _, ok := next[h]; !ok {
+			changes = append(changes, Change{Action: "deleted", Host: h, Backend: old})
+		}
+	}
+	t.routes = next
+	t.notify()
+	t.mu.Unlock()
+	t.report(changes)
 	return nil
 }
 

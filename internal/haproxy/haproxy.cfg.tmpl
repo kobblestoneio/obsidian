@@ -5,7 +5,11 @@ global
     stats socket {{ .RuntimeSocket }} mode 600 level admin
     hard-stop-after {{ duration .ShutdownTimeout }}
     tune.lua.bool-sample-conversion normal
+    # Webhooks are sent with HAProxy's HTTP client, resolving names like backends do.
+    httpclient.resolvers.id dns
+    httpclient.resolvers.prefer {{ .DNSFamily }}
     lua-load {{ .LuaFile }}
+    lua-load {{ .WebhooksScript }} {{ .WebhooksConfig }}
     maxconn {{ .MaxConnections }}
     nbthread {{ .Threads }}
 
@@ -20,6 +24,8 @@ defaults
 
 frontend minecraft
     bind {{ .Listen }}
+    # Connection events for webhooks; does nothing while no webhook wants them.
+    filter lua.minecraft_webhooks
     # Current connections per route, read by obsidian ("show table minecraft"). The key is the route: its
     # hostname, or @default (not a valid hostname) for the default route, so unknown hostnames add no keys.
     stick-table type string len 256 size {{ .MaxRoutes }} expire 10m store conn_cur
