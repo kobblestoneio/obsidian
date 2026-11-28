@@ -80,12 +80,12 @@ A connection event:
   "connection": {
     "id": "ad743bc3-8320-49f8-a9bb-a91cfd738991",
     "client": { "ip": "203.0.113.7", "port": 51234 },
-    "hostname": "survival.example.com",
+    "hostname": "srv1.example.com",
     "intent": "login",
     "protocol": 767
   },
   "player": { "name": "Steve", "uuid": "069a79f4-44e9-4b47-8f5c-927e4e1a5dc3" },
-  "route": { "hostname": "survival.example.com", "default": false, "backend": "mc-survival.minecraft.svc.cluster.local:25565" },
+  "route": { "hostname": "srv1.example.com", "default": false, "backend": "mc-srv1.minecraft.svc.cluster.local:25565" },
   "backend": { "ip": "10.43.25.168", "port": 25565 },
   "duration_ms": 3600000
 }
@@ -118,7 +118,7 @@ A route event:
 {
   "event": "route.created",
   "time": "2026-11-27T22:31:00.000000Z",
-  "route": { "hostname": "creative.example.com", "default": false, "backend": "10.0.0.6:25565" }
+  "route": { "hostname": "srv2.example.com", "default": false, "backend": "10.0.0.6:25565" }
 }
 ```
 
@@ -143,9 +143,9 @@ Without `events`, a webhook receives `connect` and `disconnect`, as with mc-rout
   "timestamp": "2026-11-27T22:30:12.345678Z",
   "status": "success",
   "client": { "host": "203.0.113.7", "port": 51234 },
-  "server": "survival.example.com",
+  "server": "srv1.example.com",
   "player": { "name": "Steve", "uuid": "069a79f4-44e9-4b47-8f5c-927e4e1a5dc3" },
-  "backend": "mc-survival.minecraft.svc.cluster.local:25565"
+  "backend": "mc-srv1.minecraft.svc.cluster.local:25565"
 }
 ```
 

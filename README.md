@@ -1,23 +1,23 @@
 # Obsidian
 
 Obsidian is a router for Minecraft servers. Players connect to a single address, and Obsidian sends each one
-to the right server based on the hostname they connected with: `survival.example.com` reaches your survival
-server, `creative.example.com` your creative server, all on port 25565.
+to the right server based on the hostname they connected with: `srv1.example.com` reaches one server,
+`srv2.example.com` another, all on port 25565.
 
 Player traffic is handled entirely by [HAProxy](https://github.com/haproxy/haproxy), a proven, high-performance proxy.
 Obsidian configures and manages it: you add and remove routes through a small REST API or command line flags,
 and HAProxy picks them up instantly without dropping connected players.
 
 ```
-                     ┌─────────────────────────────────────────┐      ┌─► survival server
-  Players ─────────► │                 HAProxy                 │ ─────┼─► creative server
-  (one address)      │  read hostname → find route → forward   │      └─► lobby server
-                     └────────────────────▲────────────────────┘
-                                          │ route updates
-                     ┌────────────────────┴────────────────────┐
-  You or your tools ►│                obsidian                 │
-  (flags, REST API)  │    manages HAProxy, keeps routes live   │
-                     └─────────────────────────────────────────┘
+                ┌──────────────────────────────┐  ┌─► srv1.example.com → 10.0.0.5
+  Players ────► │           HAProxy            │ ─┼─► srv2.example.com → 10.0.0.6
+  *.example.com │  hostname → route → forward  │  └─► srv3.example.com → 10.0.0.7
+  203.0.113.10  └──────────────▲───────────────┘
+                               │ route updates
+                ┌──────────────┴───────────────┐
+  Your tools ─► │           obsidian           │
+  10.0.0.2:8080 │  manages HAProxy and routes  │
+                └──────────────────────────────┘
 ```
 
 Obsidian can be a drop-in replacement for [mc-router](https://github.com/itzg/mc-router): it accepts the same
@@ -47,21 +47,21 @@ Run Obsidian with two routes:
 
 ```sh
 docker run -p 25565:25565 -p 8080:8080 ghcr.io/kobblestoneio/obsidian:latest \
-  --mapping "survival.example.com=10.0.0.5:25565,creative.example.com=10.0.0.6:25565" \
+  --mapping "srv1.example.com=10.0.0.5:25565,srv2.example.com=10.0.0.6:25565" \
   --api-binding :8080
 ```
 
 Use a version tag such as `ghcr.io/kobblestoneio/obsidian:0.1.0` instead of `latest` to stay on a release.
 
 Point the hostnames' DNS records at the machine running Obsidian, and players can join with
-`survival.example.com` or `creative.example.com`.
+`srv1.example.com` or `srv2.example.com`.
 
 Add, list and remove routes while it runs:
 
 ```sh
-curl -X PUT localhost:8080/api/v1/routes/lobby.example.com -d '{"backend": "10.0.0.7:25565"}'
+curl -X PUT localhost:8080/api/v1/routes/srv3.example.com -d '{"backend": "10.0.0.7:25565"}'
 curl localhost:8080/api/v1/routes
-curl -X DELETE localhost:8080/api/v1/routes/lobby.example.com
+curl -X DELETE localhost:8080/api/v1/routes/srv3.example.com
 ```
 
 ## Kubernetes
@@ -72,8 +72,8 @@ routes in a values file:
 ```yaml
 # values.yaml
 routes:
-  survival.example.com: survival.minecraft.svc.cluster.local:25565
-  creative.example.com: creative.minecraft.svc.cluster.local:25565
+  srv1.example.com: srv1.minecraft.svc.cluster.local:25565
+  srv2.example.com: srv2.minecraft.svc.cluster.local:25565
 ```
 
 ```sh

@@ -87,7 +87,7 @@ See [Webhooks](webhooks.md).
 Obsidian logs to stderr. HAProxy logs one line per connection to stdout, for example:
 
 ```
-10.42.0.108:34893 [27/Nov/2026:20:02:17.954] minecraft host=survival.example.com state=2 protocol=767 backend=dns/mc.example.svc.cluster.local/25565 ip=10.43.25.168 dns_stale=- 5/4/16 41/119 -- 1/1
+10.42.0.108:34893 [27/Nov/2026:20:02:17.954] minecraft host=srv1.example.com state=2 protocol=767 backend=dns/mc.example.svc.cluster.local/25565 ip=10.43.25.168 dns_stale=- 5/4/16 41/119 -- 1/1
 ```
 
 `state` is 1 for a server list ping and 2 for a login. `dns_stale=1` marks a connection that used the last

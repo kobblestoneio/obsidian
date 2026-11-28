@@ -80,8 +80,8 @@ A route sends players who connect with a hostname to a backend:
 
 ```json
 {
-  "hostname": "survival.example.com",
-  "backend": "mc-survival.minecraft.svc.cluster.local:25565",
+  "hostname": "srv1.example.com",
+  "backend": "mc-srv1.minecraft.svc.cluster.local:25565",
   "status": { "applied": true, "connections": 3 }
 }
 ```
@@ -106,7 +106,7 @@ Returns `{"routes": [...]}`, sorted by hostname.
 ### Get a route
 
 ```sh
-curl localhost:8080/api/v1/routes/survival.example.com
+curl localhost:8080/api/v1/routes/srv1.example.com
 ```
 
 Returns the route, or `404`.
@@ -114,7 +114,7 @@ Returns the route, or `404`.
 ### Create or replace a route
 
 ```sh
-curl -X PUT localhost:8080/api/v1/routes/survival.example.com -d '{"backend": "10.0.0.5:25565"}'
+curl -X PUT localhost:8080/api/v1/routes/srv1.example.com -d '{"backend": "10.0.0.5:25565"}'
 ```
 
 Returns the route with `201` if it was created, or `200` if it replaced an existing one.
@@ -122,7 +122,7 @@ Returns the route with `201` if it was created, or `200` if it replaced an exist
 ### Remove a route
 
 ```sh
-curl -X DELETE localhost:8080/api/v1/routes/survival.example.com
+curl -X DELETE localhost:8080/api/v1/routes/srv1.example.com
 ```
 
 Returns `204`, or `404` if there is no such route.
@@ -131,8 +131,8 @@ Returns `204`, or `404` if there is no such route.
 
 ```sh
 curl -X PUT localhost:8080/api/v1/routes -d '{"routes": [
-  {"hostname": "survival.example.com", "backend": "10.0.0.5:25565"},
-  {"hostname": "creative.example.com", "backend": "10.0.0.6:25565"}
+  {"hostname": "srv1.example.com", "backend": "10.0.0.5:25565"},
+  {"hostname": "srv2.example.com", "backend": "10.0.0.6:25565"}
 ]}'
 ```
 

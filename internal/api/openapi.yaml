@@ -63,10 +63,10 @@ paths:
                     $ref: "#/components/schemas/RouteInput"
             example:
               routes:
-                - hostname: survival.example.com
+                - hostname: srv1.example.com
                   backend: 10.0.0.5:25565
-                - hostname: creative.example.com
-                  backend: mc-creative.minecraft.svc.cluster.local
+                - hostname: srv2.example.com
+                  backend: mc-srv2.minecraft.svc.cluster.local
       responses:
         "200":
           description: The routes after the change.
@@ -86,7 +86,7 @@ paths:
         description: Hostname players connect with. Matched case-insensitively; a trailing dot is ignored.
         schema:
           type: string
-        example: survival.example.com
+        example: srv1.example.com
     get:
       tags: [routes]
       summary: Get a route
@@ -185,7 +185,7 @@ paths:
                 backend:
                   $ref: "#/components/schemas/Backend"
             example:
-              backend: lobby.minecraft.svc.cluster.local
+              backend: srv3.minecraft.svc.cluster.local
       responses:
         "200":
           description: The default route was replaced.
@@ -371,14 +371,14 @@ components:
       description: |
         Server to route to, `host[:port]`. The host is an IP address or a fully qualified DNS name; the port
         defaults to 25565.
-      example: mc-survival.minecraft.svc.cluster.local:25565
+      example: mc-srv1.minecraft.svc.cluster.local:25565
     RouteInput:
       type: object
       required: [hostname, backend]
       properties:
         hostname:
           type: string
-          example: survival.example.com
+          example: srv1.example.com
         backend:
           $ref: "#/components/schemas/Backend"
     Route:
@@ -388,7 +388,7 @@ components:
         hostname:
           type: string
           description: Normalized hostname (lowercase, without a trailing dot).
-          example: survival.example.com
+          example: srv1.example.com
         backend:
           $ref: "#/components/schemas/Backend"
         status:
