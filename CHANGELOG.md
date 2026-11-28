@@ -1,9 +1,8 @@
 # Changelog
 
-## v0.2.0-alpha1
+## v0.2.0
 
-A pre-release to try providers. Image: `ghcr.io/kobblestoneio/obsidian:0.2.0-alpha1` (amd64 and arm64). It is
-not tagged `latest`.
+Image: `ghcr.io/kobblestoneio/obsidian:0.2.0` (amd64 and arm64). Pre-released as `v0.2.0-alpha1`.
 
 - **Providers:** routes, the default route and webhooks can come from configured sources next to or instead of
   the REST API. `--providers-config` names a JSON file that lists them; their order is their priority. Types:

@@ -199,7 +199,7 @@ Kubernetes annotations:
 # compose.yaml
 services:
   obsidian:
-    image: ghcr.io/kobblestoneio/obsidian:0.1.0
+    image: ghcr.io/kobblestoneio/obsidian:0.2.0
     command: ["--providers-config", "/etc/obsidian/providers.json"]
     ports: ["25565:25565"]
     # The image runs as an unprivileged user; give it the group that owns the Docker socket.
