@@ -24,7 +24,8 @@ Obsidian can be a drop-in replacement for [mc-router](https://github.com/itzg/mc
 command line flags and REST API, so tools that manage mc-router can manage Obsidian. See
 [what is not supported yet](docs/api.md#compatibility-with-mc-router).
 
-> **Status:** early development. Expect changes.
+> **Status:** early development (v0.x). Flags and the REST API may still change between minor versions; see the
+> [changelog](CHANGELOG.md).
 
 ## Features
 
@@ -50,6 +51,8 @@ docker run -p 25565:25565 -p 8080:8080 ghcr.io/kobblestoneio/obsidian:latest \
   --api-binding :8080
 ```
 
+Use a version tag such as `ghcr.io/kobblestoneio/obsidian:0.1.0` instead of `latest` to stay on a release.
+
 Point the hostnames' DNS records at the machine running Obsidian, and players can join with
 `survival.example.com` or `creative.example.com`.
 
@@ -60,6 +63,25 @@ curl -X PUT localhost:8080/api/v1/routes/lobby.example.com -d '{"backend": "10.0
 curl localhost:8080/api/v1/routes
 curl -X DELETE localhost:8080/api/v1/routes/lobby.example.com
 ```
+
+## Kubernetes
+
+Install Obsidian with its [Helm chart](https://github.com/kobblestoneio/charts/tree/main/charts/obsidian). With
+routes in a values file:
+
+```yaml
+# values.yaml
+routes:
+  survival.example.com: survival.minecraft.svc.cluster.local:25565
+  creative.example.com: creative.minecraft.svc.cluster.local:25565
+```
+
+```sh
+helm repo add kobblestone https://kobblestoneio.github.io/charts
+helm install obsidian kobblestone/obsidian --namespace obsidian --create-namespace -f values.yaml
+```
+
+The [Kobblestone](https://kobblestone.io) operator can also run Obsidian for its `Router`s.
 
 ## Common options
 

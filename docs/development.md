@@ -34,10 +34,18 @@ updates through the API, DNS failures, memory use and a table of 10,000 routes.
 
 See [architecture](architecture.md) for how the parts work together.
 
+## Releasing
+
+1. Add a section `## v<version>` to [CHANGELOG.md](../CHANGELOG.md) and merge it to `main`.
+2. Push the tag: `git tag v0.1.0 && git push origin v0.1.0`.
+
+The [release workflow](../.github/workflows/release.yaml) runs the end-to-end tests, pushes the image for amd64
+and arm64 as `0.1.0`, `0.1` and `latest` (not for pre-releases such as `v0.2.0-rc.1`), and creates the GitHub
+release with the changelog section as its notes. Then update `appVersion` of the
+[Helm chart](https://github.com/kobblestoneio/charts/tree/main/charts/obsidian).
+
 ## Roadmap
 
-- End-to-end tests in CI and published release images
 - Status responses for unknown or sleeping servers (a server list entry instead of a closed connection)
 - Starting backends when a player connects and stopping them when idle
 - Kubernetes Service discovery and Docker labels
-- Per-route metrics (connections and traffic by hostname)

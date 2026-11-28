@@ -34,6 +34,9 @@ Windows: unit tests run anywhere, end-to-end tests need Linux (`docker build --t
 - Route status: `applied` comes from the syncer's last confirmed state, `connections` from the frontend's
   stick table (`show table minecraft`), keyed by route hostname or `@default`.
 - `e2e/`: build tag `e2e`, real HAProxy with fake Minecraft backends.
+- Releases: `CHANGELOG.md` section `## v<version>`, then push tag `v<version>`; `.github/workflows/release.yaml`
+  tests, pushes the multi-arch image and creates the GitHub release. The version is linked in as `main.version`
+  (Docker build arg `VERSION`). The Helm chart lives in the `charts` repo (`charts/obsidian`).
 
 ## Design rules
 

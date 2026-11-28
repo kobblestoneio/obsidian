@@ -7,8 +7,8 @@ WORKDIR /src
 COPY go.mod ./
 RUN go mod download
 COPY . .
-ARG TARGETOS TARGETARCH
-RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/obsidian ./cmd/obsidian
+ARG TARGETOS TARGETARCH VERSION=dev
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /out/obsidian ./cmd/obsidian
 
 # End-to-end tests against the same HAProxy as the image: docker build --target e2e .
 FROM haproxy:${HAPROXY_VERSION}-alpine AS e2e
