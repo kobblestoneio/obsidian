@@ -78,6 +78,8 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "405":
+          $ref: "#/components/responses/ReadOnly"
   /api/v1/routes/{hostname}:
     parameters:
       - name: hostname
@@ -140,10 +142,15 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "405":
+          $ref: "#/components/responses/ReadOnly"
     delete:
       tags: [routes]
       summary: Remove a route
       operationId: deleteRoute
+      description: |
+        Removes a route added through the API or the flags. Routes from other providers can't be removed here
+        and answer 409.
       responses:
         "204":
           description: The route was removed.
@@ -151,8 +158,12 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "405":
+          $ref: "#/components/responses/ReadOnly"
         "404":
           $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/ManagedByProvider"
   /api/v1/default-route:
     get:
       tags: [default route]
@@ -203,6 +214,8 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "405":
+          $ref: "#/components/responses/ReadOnly"
     delete:
       tags: [default route]
       summary: Remove the default route
@@ -212,8 +225,12 @@ paths:
           description: The default route was removed.
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "405":
+          $ref: "#/components/responses/ReadOnly"
         "404":
           $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/ManagedByProvider"
   /api/v1/webhooks:
     get:
       tags: [webhooks]
@@ -252,6 +269,8 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "405":
+          $ref: "#/components/responses/ReadOnly"
   /api/v1/webhooks/{id}:
     parameters:
       - name: id
@@ -309,6 +328,8 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "405":
+          $ref: "#/components/responses/ReadOnly"
     delete:
       tags: [webhooks]
       summary: Remove a webhook
@@ -318,8 +339,12 @@ paths:
           description: The webhook was removed.
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "405":
+          $ref: "#/components/responses/ReadOnly"
         "404":
           $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/ManagedByProvider"
   /api/v1/openapi.yaml:
     get:
       tags: [system]
@@ -391,6 +416,8 @@ components:
           example: srv1.example.com
         backend:
           $ref: "#/components/schemas/Backend"
+        source:
+          $ref: "#/components/schemas/Source"
         status:
           $ref: "#/components/schemas/RouteStatus"
     DefaultRoute:
@@ -399,8 +426,16 @@ components:
       properties:
         backend:
           $ref: "#/components/schemas/Backend"
+        source:
+          $ref: "#/components/schemas/Source"
         status:
           $ref: "#/components/schemas/RouteStatus"
+    Source:
+      type: string
+      description: |
+        Name of the provider the entry comes from, as set in the providers config (`api` without one).
+        Read-only; ignored in requests.
+      example: api
     RouteStatus:
       type: object
       description: Read-only; ignored in requests.
@@ -513,6 +548,20 @@ components:
             $ref: "#/components/schemas/Error"
     NotFound:
       description: Not found.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    ReadOnly:
+      description: |
+        The API is read-only (code `read_only`): the providers config does not include the api provider.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    ManagedByProvider:
+      description: |
+        The entry comes from another provider (code `managed_by_provider`) and has to be changed there.
       content:
         application/json:
           schema:

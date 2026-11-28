@@ -12,9 +12,10 @@ type WebhookList struct {
 	Webhooks []webhooks.Webhook `json:"webhooks"`
 }
 
-func registerWebhooks(mux *http.ServeMux, store *webhooks.Store) {
+// registerWebhooks adds /api/v1/webhooks. Changes go to store (the api provider's webhooks), reads show merged.
+func registerWebhooks(mux *http.ServeMux, store, merged *webhooks.Store, sources Sources) {
 	mux.HandleFunc("GET /api/v1/webhooks", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, WebhookList{Webhooks: store.List()})
+		writeJSON(w, http.StatusOK, WebhookList{Webhooks: merged.List()})
 	})
 
 	mux.HandleFunc("PUT /api/v1/webhooks", func(w http.ResponseWriter, r *http.Request) {
@@ -38,7 +39,7 @@ func registerWebhooks(mux *http.ServeMux, store *webhooks.Store) {
 	})
 
 	mux.HandleFunc("GET /api/v1/webhooks/{id}", func(w http.ResponseWriter, r *http.Request) {
-		hook, ok := store.Get(r.PathValue("id"))
+		hook, ok := merged.Get(r.PathValue("id"))
 		if !ok {
 			writeError(w, http.StatusNotFound, "not_found", "no webhook "+r.PathValue("id"))
 			return
@@ -71,8 +72,17 @@ func registerWebhooks(mux *http.ServeMux, store *webhooks.Store) {
 	})
 
 	mux.HandleFunc("DELETE /api/v1/webhooks/{id}", func(w http.ResponseWriter, r *http.Request) {
-		if !store.Delete(r.PathValue("id")) {
-			writeError(w, http.StatusNotFound, "not_found", "no webhook "+r.PathValue("id"))
+		id := r.PathValue("id")
+		if !store.Delete(id) {
+			if _, ok := merged.Get(id); ok {
+				source := ""
+				if sources != nil {
+					source, _ = sources.WebhookSource(id)
+				}
+				managedElsewhere(w, "webhook "+id, source)
+				return
+			}
+			writeError(w, http.StatusNotFound, "not_found", "no webhook "+id)
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)

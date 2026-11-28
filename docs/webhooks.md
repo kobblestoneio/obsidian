@@ -12,7 +12,7 @@ Each webhook has a **format**:
 
 ## Setting up webhooks
 
-Webhooks can be created in three ways, and all three can be combined.
+Webhooks can be created in four ways, and all of them can be combined.
 
 **With the REST API** ([reference](api.md#webhooks)), while Obsidian runs:
 
@@ -41,8 +41,12 @@ curl -X PUT localhost:8080/api/v1/webhooks/stats -d '{
 obsidian --webhook-url https://hooks.example.com/mc-router --webhook-require-user
 ```
 
+**From a [provider](providers.md)**: the documents of `file` and `http` providers can contain webhooks next to
+routes, in the same format. They are kept up to date like the routes, and survive restarts.
+
 Like routes added through the API, webhooks added through the API are kept in memory: after a restart,
-Obsidian starts again from the file and the flags.
+Obsidian starts again from the file, the flags and the providers. When several providers define a webhook with
+the same id, the one listed first in the providers config wins.
 
 ### Webhook fields
 

@@ -20,6 +20,16 @@ Windows: unit tests run anywhere, end-to-end tests need Linux (`docker build --t
   the next sync is a full `ReplaceMap`; `add map` is only used for keys HAProxy does not hold (it would add
   a duplicate). It does no DNS: HAProxy resolves names per connection (`do-resolve`), with the Lua
   fallback to the last good answer (`minecraft_dns_before/after`).
+- `internal/providers`: where routes, the default route and webhooks come from. Each `Provider` reports its
+  complete `State`; the `Aggregator` merges the states in the configured order (first wins) into the route
+  table and webhook store the rest of Obsidian uses. `config.go` is `--providers-config` (JSON; without it,
+  only the `api` provider). The `api` provider is the flags plus the REST API, sharing one table (the API's
+  writes go there; reads show the merged table). `kubernetes.go` and `docker.go` talk to their APIs over plain
+  HTTP (no client libraries); both read keys `<instance>.obsidian.kobblestone.io/{hostnames,port,default}`
+  (`discovery.go`). `kubeclient.go` and `kubewatch.go` (list, then watch) are shared by `kubernetes.go` and
+  `kobblestone.go`. The kobblestone provider selects Routes by `spec.parentRef.name` and routes
+  `status.hostname` to `status.backend` (what the operator accepted and resolved); it must not read `Router`s,
+  which only the operator manages.
 - `internal/routes`: route table and host/backend validation. Hostnames are restricted to DNS characters, which
   is what keeps them safe inside runtime API commands; keep it that way.
 - `internal/metrics`: `/metrics` in the Prometheus text format, written by hand (no client library): Obsidian's
@@ -51,6 +61,8 @@ Windows: unit tests run anywhere, end-to-end tests need Linux (`docker build --t
   Lua. Connection events come from the `minecraft_webhooks` filter: the response channel starts when the
   backend connection is established, and its end marks the disconnect only while the filter holds a data
   filter on it (`register_data_filter`), which is done only when some webhook wants close events.
+- A provider that can't read its source keeps its last good state; never let a read error remove routes.
+  `/healthz` stays not ready until every provider has reported once.
 - Route changes must not reload HAProxy (runtime map updates only). A reload leaves old workers alive for as long as
   players stay connected. Changes to `haproxy.cfg` itself currently need a restart.
 - The Lua script must never consume or modify client data; it only peeks and sets `txn.mc_*` variables.

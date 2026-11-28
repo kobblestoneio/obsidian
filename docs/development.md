@@ -27,6 +27,7 @@ updates through the API, DNS failures, memory use and a table of 10,000 routes.
 | `internal/haproxy` | Lua handshake parser, HAProxy configuration template, runtime API client, process |
 | `internal/router` | Keeps HAProxy's route maps in sync with the route table |
 | `internal/routes` | Route table, hostname and backend validation |
+| `internal/providers` | Providers (api, file, http, kubernetes, docker, kobblestone), their config, and merging their routes |
 | `internal/api` | REST API |
 | `internal/config` | Flags and environment variables |
 | `internal/cpulimit` | Reads the container's CPU limit |
@@ -48,4 +49,3 @@ release with the changelog section as its notes. Then update `appVersion` of the
 
 - Status responses for unknown or sleeping servers (a server list entry instead of a closed connection)
 - Starting backends when a player connects and stopping them when idle
-- Kubernetes Service discovery and Docker labels

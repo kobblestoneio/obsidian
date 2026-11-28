@@ -17,6 +17,7 @@ import (
 	"github.com/kobblestoneio/obsidian/internal/cpulimit"
 	"github.com/kobblestoneio/obsidian/internal/haproxy"
 	"github.com/kobblestoneio/obsidian/internal/metrics"
+	"github.com/kobblestoneio/obsidian/internal/providers"
 	"github.com/kobblestoneio/obsidian/internal/router"
 	"github.com/kobblestoneio/obsidian/internal/routes"
 	"github.com/kobblestoneio/obsidian/internal/webhooks"
@@ -24,24 +25,51 @@ import (
 
 // Run starts HAProxy and the management API and blocks until ctx is cancelled or HAProxy exits.
 func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
-	table := routes.NewTable()
+	// The api provider: routes and webhooks from the flags, changed through the REST API.
+	apiTable := routes.NewTable()
 	for host, backend := range cfg.Mapping {
-		if err := table.Set(host, backend); err != nil {
+		if err := apiTable.Set(host, backend); err != nil {
 			return fmt.Errorf("mapping: %w", err)
 		}
 	}
-	if err := table.SetDefault(cfg.Default); err != nil {
+	if err := apiTable.SetDefault(cfg.Default); err != nil {
 		return fmt.Errorf("default: %w", err)
 	}
-
-	hooks := webhooks.NewStore()
+	apiHooks := webhooks.NewStore()
 	initial, err := initialWebhooks(cfg)
 	if err != nil {
 		return err
 	}
-	if _, err := hooks.ReplaceAll(initial); err != nil {
+	if _, err := apiHooks.ReplaceAll(initial); err != nil {
 		return err
 	}
+
+	pcfg := providers.DefaultConfig()
+	if cfg.ProvidersConfig != "" {
+		if pcfg, err = providers.LoadConfig(cfg.ProvidersConfig); err != nil {
+			return err
+		}
+	}
+	apiName, hasAPI := pcfg.API()
+	if !hasAPI && (len(cfg.Mapping) > 0 || cfg.Default != "" || len(initial) > 0) {
+		return errors.New("--mapping, --default and the webhook flags belong to the api provider, which the providers config does not include")
+	}
+
+	// The merged routes and webhooks of all providers, which HAProxy is synced from.
+	table := routes.NewTable()
+	hooks := webhooks.NewStore()
+	agg := &providers.Aggregator{Table: table, Webhooks: hooks, Order: pcfg.Names(), Log: log.With("component", "providers")}
+	list, err := pcfg.Build(apiTable, apiHooks, log)
+	if err != nil {
+		return err
+	}
+	agg.Expect(pcfg.Names()...)
+	if hasAPI {
+		// Apply the flags right away, so HAProxy starts with them in its map files as before.
+		all, fallback := apiTable.Snapshot()
+		agg.Update(apiName, providers.State{Routes: all, Default: fallback, Webhooks: apiHooks.List()})
+	}
+	log.Info("providers", "order", pcfg.Names())
 
 	files := haproxy.Files{Dir: cfg.RunDir}
 	if err := os.MkdirAll(files.Dir, 0o755); err != nil {
@@ -81,15 +109,29 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 	if err := hookSync.writeConfig(); err != nil {
 		return err
 	}
-	// Routes from the flags are the starting state, not changes; only later ones become webhook events.
+	// Routes the providers report at startup are the starting state, not changes; only later ones become
+	// webhook events.
 	events := newRouteEvents(hooks, runtime, log.With("component", "webhooks"))
-	table.OnChange(events.push)
+	table.OnChange(func(c routes.Change) {
+		if agg.Synced() {
+			events.push(c)
+		}
+	})
 	if err := haproxy.Check(ctx, cfg.HAProxyBin, files.Config()); err != nil {
 		return err
 	}
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+
+	for _, p := range list {
+		go func() {
+			if err := p.Run(ctx, agg.Updater(p.Name())); err != nil {
+				log.Error("provider failed", "provider", p.Name(), "error", err)
+				cancel()
+			}
+		}()
+	}
 
 	go func() {
 		// Routes posted before HAProxy is up are in the map files it loads; changes after that need the
@@ -107,7 +149,8 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 			c, cancel := context.WithTimeout(ctx, time.Second)
 			defer cancel()
 			_, err := runtime.Exec(c, "show info")
-			return err == nil
+			// Not ready until every provider delivered its routes, so a new pod gets no players before then.
+			return err == nil && agg.Synced()
 		}
 		var token api.TokenSource
 		switch {
@@ -119,11 +162,16 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 			token = api.StaticToken(cfg.APIToken)
 		}
 		handler := api.Handler(api.Options{
-			Table:    table,
-			Status:   status{syncer: syncer, runtime: runtime},
-			Ready:    ready,
-			Token:    token,
-			Webhooks: hooks,
+			Table:             apiTable,
+			Effective:         table,
+			Sources:           agg,
+			APIProvider:       apiName,
+			ReadOnly:          !hasAPI,
+			Status:            status{syncer: syncer, runtime: runtime},
+			Ready:             ready,
+			Token:             token,
+			Webhooks:          apiHooks,
+			EffectiveWebhooks: hooks,
 			Metrics: metrics.Handler(metrics.Sources{
 				Table:    table,
 				Syncer:   syncer,

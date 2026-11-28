@@ -1,5 +1,25 @@
 # Changelog
 
+## v0.2.0-alpha1
+
+A pre-release to try providers. Image: `ghcr.io/kobblestoneio/obsidian:0.2.0-alpha1` (amd64 and arm64). It is
+not tagged `latest`.
+
+- **Providers:** routes, the default route and webhooks can come from configured sources next to or instead of
+  the REST API. `--providers-config` names a JSON file that lists them; their order is their priority. Types:
+  `api` (the flags and the REST API, as before), `file`, `http`, `kubernetes` (annotated Services), `docker`
+  (labeled containers) and `kobblestone` (the Routes of a Kobblestone Router). Every type except `api` can be
+  configured several times. See [providers](docs/providers.md).
+- The `kubernetes` and `docker` providers read keys for an instance name,
+  `<instance>.obsidian.kobblestone.io/{hostnames,port,default}`, so several Obsidian deployments can watch the
+  same resources.
+- A provider that can't read its source keeps its last good state. `/healthz` reports not ready until every
+  provider has read its source once.
+- REST API: routes, the default route and webhooks show their `source`. Removing an entry that comes from
+  another provider answers `409` (`managed_by_provider`). Without the `api` provider, the API is read-only and
+  changes answer `405` (`read_only`).
+- Without `--providers-config`, Obsidian behaves as in v0.1.0.
+
 ## v0.1.0
 
 The first release. Image: `ghcr.io/kobblestoneio/obsidian:0.1.0` (amd64 and arm64), based on HAProxy 3.2.

@@ -22,11 +22,12 @@ type mcRouterDefaultRoute struct {
 	Backend string `json:"backend"`
 }
 
-// registerMCRouter adds the endpoints compatible with mc-router's API. They share the route table with
-// the native API, keep mc-router's request and response bodies, and answer errors in plain text.
-func registerMCRouter(mux *http.ServeMux, table *routes.Table) {
+// registerMCRouter adds the endpoints compatible with mc-router's API. Like the native API, they change the api
+// provider's table and read the merged one. They keep mc-router's request and response bodies, and answer
+// errors in plain text.
+func registerMCRouter(mux *http.ServeMux, table, merged *routes.Table) {
 	mux.HandleFunc("GET /routes", func(w http.ResponseWriter, r *http.Request) {
-		all, _ := table.Snapshot()
+		all, _ := merged.Snapshot()
 		out := make(map[string]mcRouterRoute, len(all))
 		for host, backend := range all {
 			out[host] = mcRouterRoute{Backend: backend}
@@ -56,7 +57,7 @@ func registerMCRouter(mux *http.ServeMux, table *routes.Table) {
 	})
 
 	mux.HandleFunc("GET /defaultRoute", func(w http.ResponseWriter, r *http.Request) {
-		_, fallback := table.Snapshot()
+		_, fallback := merged.Snapshot()
 		writeJSON(w, http.StatusOK, mcRouterDefaultRoute{Backend: fallback})
 	})
 

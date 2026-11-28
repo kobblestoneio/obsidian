@@ -32,6 +32,9 @@ command line flags and REST API, so tools that manage mc-router can manage Obsid
 - **Hostname routing** for Java Edition 1.7 and newer, including server list pings and Forge/FML clients.
 - **Live route changes** through a REST API, applied without restarts or dropped connections, with the
   number of connected players per route.
+- **Routes from where they live:** a file (such as a ConfigMap), a URL, Kubernetes Services, Docker
+  containers or Kobblestone `Route`s, combined in a priority order you configure. Every replica reads the same routes, and they
+  survive restarts.
 - **Drop-in replacement for mc-router:** the same REST API and command line flags, next to Obsidian's own API.
 - **Lightweight:** one small management process next to a single HAProxy process.
 - **PROXY protocol** in both directions, client allow and deny lists, connection rate limiting.
@@ -63,6 +66,36 @@ curl -X PUT localhost:8080/api/v1/routes/srv3.example.com -d '{"backend": "10.0.
 curl localhost:8080/api/v1/routes
 curl -X DELETE localhost:8080/api/v1/routes/srv3.example.com
 ```
+
+## Where routes come from
+
+Routes can also come from **providers** that Obsidian watches, next to or instead of the REST API. List them in
+a file, in priority order:
+
+```json
+{
+  "providers": [
+    {"name": "api", "type": "api"},
+    {"name": "gitops", "type": "file", "file": {"path": "/etc/obsidian/routes.json"}},
+    {"name": "public", "type": "kubernetes", "kubernetes": {"instance": "public", "namespaces": ["minecraft"]}}
+  ]
+}
+```
+
+```sh
+obsidian --providers-config /etc/obsidian/providers.json --api-binding :8080
+```
+
+With the `kubernetes` provider above, annotate a Service to route to it:
+
+```yaml
+metadata:
+  annotations:
+    public.obsidian.kobblestone.io/hostnames: srv1.example.com
+```
+
+The instance name (`public`) lets several Obsidian deployments watch the same Services, each with its own
+hostnames. See [providers](docs/providers.md) for every provider type and setting.
 
 ## Kubernetes
 
@@ -102,6 +135,7 @@ See [configuration](docs/configuration.md) for all options. The REST API is mean
 ## Documentation
 
 - [Configuration](docs/configuration.md): all options, DNS and resource settings
+- [Providers](docs/providers.md): routes from files, URLs, Kubernetes and Docker
 - [REST API](docs/api.md): managing routes, compatibility with mc-router, the OpenAPI document
 - [Webhooks](docs/webhooks.md): events, payloads and delivery
 - [Metrics](docs/metrics.md): what `/metrics` reports

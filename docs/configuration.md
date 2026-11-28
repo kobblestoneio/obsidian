@@ -10,6 +10,7 @@ Durations accept Go syntax (`5s`, `1m30s`) or a plain number of seconds (`5`).
 | Flag | Default | Description |
 |---|---|---|
 | `--port` | `25565` | Port players connect to |
+| `--providers-config` | | JSON file that lists the [providers](providers.md) routes come from, in priority order. Default: only the `api` provider |
 | `--mapping` | | Routes as `hostname=backend`, separated by commas or newlines. A backend is `host[:port]`; the port defaults to 25565 |
 | `--default` | | Backend for players whose hostname has no route. Without it, those connections are closed |
 | `--api-binding` | (off) | Address of the [REST API](api.md), for example `:8080` |
@@ -18,7 +19,11 @@ Durations accept Go syntax (`5s`, `1m30s`) or a plain number of seconds (`5`).
 | `--mc-router-api` | `true` | Serve the [mc-router compatible endpoints](api.md#compatibility-with-mc-router) next to `/api/v1` |
 
 Hostnames are matched case-insensitively; a trailing dot and Forge/FML markers are ignored. Routes added through
-the REST API are kept in memory: after a restart Obsidian starts from `--mapping` and `--default` again.
+the REST API are kept in memory: after a restart Obsidian starts from `--mapping` and `--default` again. For routes
+that survive restarts and are the same on every replica, use a [provider](providers.md) such as a file.
+
+`--mapping`, `--default` and the webhook flags belong to the `api` provider. They can't be used with a providers
+config that leaves it out.
 
 ## Networking and security
 

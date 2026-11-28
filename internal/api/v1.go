@@ -15,9 +15,11 @@ import (
 
 // Route is a route of the native API.
 type Route struct {
-	Hostname string       `json:"hostname"`
-	Backend  string       `json:"backend"`
-	Status   *RouteStatus `json:"status,omitempty"`
+	Hostname string `json:"hostname"`
+	Backend  string `json:"backend"`
+	// Source is the name of the provider the route comes from, as configured; ignored in requests.
+	Source string       `json:"source,omitempty"`
+	Status *RouteStatus `json:"status,omitempty"`
 }
 
 // RouteStatus is the read-only state of a route; ignored in requests.
@@ -31,6 +33,7 @@ type RouteStatus struct {
 // DefaultRoute is the backend for hostnames without a route.
 type DefaultRoute struct {
 	Backend string       `json:"backend"`
+	Source  string       `json:"source,omitempty"`
 	Status  *RouteStatus `json:"status,omitempty"`
 }
 
@@ -44,13 +47,17 @@ type routeInput struct {
 	Backend  string `json:"backend"`
 }
 
+// v1 writes to the api provider's table and reads the merged table of all providers.
 type v1 struct {
-	table  *routes.Table
-	status Status
+	table   *routes.Table
+	merged  *routes.Table
+	sources Sources
+	apiName string
+	status  Status
 }
 
 func registerV1(mux *http.ServeMux, o Options) {
-	a := &v1{table: o.Table, status: o.Status}
+	a := &v1{table: o.Table, merged: o.Effective, sources: o.Sources, apiName: o.APIProvider, status: o.Status}
 	mux.HandleFunc("GET /api/v1/routes", a.listRoutes)
 	mux.HandleFunc("PUT /api/v1/routes", a.replaceRoutes)
 	mux.HandleFunc("GET /api/v1/routes/{hostname}", a.getRoute)
@@ -105,12 +112,34 @@ func (v statusView) count(key string) *int {
 	return &n
 }
 
+// source returns the provider of a merged route.
+func (a *v1) source(host string) string {
+	if a.sources == nil {
+		return ""
+	}
+	p, _ := a.sources.Source(host)
+	return p
+}
+
+func (a *v1) defaultSource() string {
+	if a.sources == nil {
+		return ""
+	}
+	p, _ := a.sources.DefaultSource()
+	return p
+}
+
+// managedElsewhere answers 409 for an entry that exists, but not in the api provider, so the API can't remove it.
+func managedElsewhere(w http.ResponseWriter, what, source string) {
+	writeError(w, http.StatusConflict, "managed_by_provider", what+" is managed by the "+source+" provider; change it there")
+}
+
 func (a *v1) listRoutes(w http.ResponseWriter, r *http.Request) {
-	all, _ := a.table.Snapshot()
+	all, _ := a.merged.Snapshot()
 	v := a.view(r.Context())
 	list := RouteList{Routes: make([]Route, 0, len(all))}
 	for host, backend := range all {
-		list.Routes = append(list.Routes, Route{Hostname: host, Backend: backend, Status: v.route(host, backend)})
+		list.Routes = append(list.Routes, Route{Hostname: host, Backend: backend, Source: a.source(host), Status: v.route(host, backend)})
 	}
 	slices.SortFunc(list.Routes, func(x, y Route) int { return strings.Compare(x.Hostname, y.Hostname) })
 	writeJSON(w, http.StatusOK, list)
@@ -153,12 +182,12 @@ func (a *v1) getRoute(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	backend, found := a.table.Get(host)
+	backend, found := a.merged.Get(host)
 	if !found {
 		writeError(w, http.StatusNotFound, "not_found", "no route for "+host)
 		return
 	}
-	writeJSON(w, http.StatusOK, Route{Hostname: host, Backend: backend, Status: a.view(r.Context()).route(host, backend)})
+	writeJSON(w, http.StatusOK, Route{Hostname: host, Backend: backend, Source: a.source(host), Status: a.view(r.Context()).route(host, backend)})
 }
 
 func (a *v1) putRoute(w http.ResponseWriter, r *http.Request) {
@@ -177,6 +206,7 @@ func (a *v1) putRoute(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// The api provider has the highest priority, so a route set here overrides one from another provider.
 	_, existed := a.table.Get(host)
 	if err := a.table.Set(host, req.Backend); err != nil {
 		writeTableError(w, err)
@@ -187,7 +217,7 @@ func (a *v1) putRoute(w http.ResponseWriter, r *http.Request) {
 	if !existed {
 		status = http.StatusCreated
 	}
-	writeJSON(w, status, Route{Hostname: host, Backend: backend, Status: a.view(r.Context()).route(host, backend)})
+	writeJSON(w, status, Route{Hostname: host, Backend: backend, Source: a.apiName, Status: a.view(r.Context()).route(host, backend)})
 }
 
 func (a *v1) deleteRoute(w http.ResponseWriter, r *http.Request) {
@@ -196,6 +226,10 @@ func (a *v1) deleteRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !a.table.Delete(host) {
+		if _, found := a.merged.Get(host); found {
+			managedElsewhere(w, "route "+host, a.source(host))
+			return
+		}
 		writeError(w, http.StatusNotFound, "not_found", "no route for "+host)
 		return
 	}
@@ -203,12 +237,12 @@ func (a *v1) deleteRoute(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *v1) getDefault(w http.ResponseWriter, r *http.Request) {
-	_, fallback := a.table.Snapshot()
+	_, fallback := a.merged.Snapshot()
 	if fallback == "" {
 		writeError(w, http.StatusNotFound, "not_found", "no default route")
 		return
 	}
-	writeJSON(w, http.StatusOK, DefaultRoute{Backend: fallback, Status: a.view(r.Context()).defaultRoute(fallback)})
+	writeJSON(w, http.StatusOK, DefaultRoute{Backend: fallback, Source: a.defaultSource(), Status: a.view(r.Context()).defaultRoute(fallback)})
 }
 
 func (a *v1) putDefault(w http.ResponseWriter, r *http.Request) {
@@ -233,11 +267,15 @@ func (a *v1) putDefault(w http.ResponseWriter, r *http.Request) {
 	if before == "" {
 		status = http.StatusCreated
 	}
-	writeJSON(w, status, DefaultRoute{Backend: fallback, Status: a.view(r.Context()).defaultRoute(fallback)})
+	writeJSON(w, status, DefaultRoute{Backend: fallback, Source: a.apiName, Status: a.view(r.Context()).defaultRoute(fallback)})
 }
 
 func (a *v1) deleteDefault(w http.ResponseWriter, r *http.Request) {
 	if _, fallback := a.table.Snapshot(); fallback == "" {
+		if _, merged := a.merged.Snapshot(); merged != "" {
+			managedElsewhere(w, "the default route", a.defaultSource())
+			return
+		}
 		writeError(w, http.StatusNotFound, "not_found", "no default route")
 		return
 	}

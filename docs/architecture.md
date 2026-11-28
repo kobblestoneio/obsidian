@@ -14,7 +14,7 @@ HAProxy. The Go program never touches player traffic.
              └──────────────────────────────▲─────────────────────────────────────┘
                                             │ runtime API: set/add/del map entries
              ┌──────────────────────────────┴─────────────────────────────────────┐
-             │ obsidian (Go): REST API, flags/env, config, HAProxy supervision    │
+             │ obsidian (Go): providers, REST API, config, HAProxy supervision    │
              └────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -30,6 +30,21 @@ so the backend receives the stream unchanged.
 - Pre-1.7 server list pings (`0xFE`) carry no hostname and go to the default route.
 - Anything that is not a Minecraft handshake is rejected as soon as that is clear (the packet id after the
   length must be `0x00`), without waiting for the timeout.
+
+## Providers
+
+Routes, the default route and webhooks come from [providers](providers.md)
+([`internal/providers`](../internal/providers)): the flags and REST API (`api`), files, URLs, Kubernetes,
+Docker and Kobblestone `Route`s. Each provider reports its complete state whenever its source changes. An aggregator keeps the last state
+of every provider, merges them in the configured order (the first provider claiming a hostname wins) and writes
+the result into the route table and webhook store. Everything after that works the same no matter where a route
+came from: the route table is synced to HAProxy as described below.
+
+The REST API writes into a separate table, the `api` provider's, and reads the merged one.
+
+Providers only talk to their sources, never to HAProxy. The Kubernetes and Docker providers use the Kubernetes
+API (list, then watch) and the Docker Engine API (list containers, follow events) directly over HTTP, without
+client libraries.
 
 ## Routes as HAProxy maps
 

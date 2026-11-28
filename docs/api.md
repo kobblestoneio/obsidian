@@ -5,6 +5,9 @@ and read [Security](#security) before making it reachable.
 
 Changes take effect for new connections immediately. Players who are already connected stay on their server.
 
+With [providers](providers.md) configured, the API shows the routes of all providers, and changes made through
+it belong to the `api` provider. See [Routes from providers](#routes-from-providers).
+
 Obsidian serves two APIs on the same address and the same routes:
 
 - the **native API** under `/api/v1`, described here, and
@@ -82,12 +85,15 @@ A route sends players who connect with a hostname to a backend:
 {
   "hostname": "srv1.example.com",
   "backend": "mc-srv1.minecraft.svc.cluster.local:25565",
+  "source": "api",
   "status": { "applied": true, "connections": 3 }
 }
 ```
 
 - `hostname` is matched case-insensitively; a trailing dot is ignored.
 - `backend` is `host[:port]`: an IP address or a fully qualified DNS name. The port defaults to 25565.
+- `source` is read-only: the name of the [provider](providers.md) the route comes from, `api` for routes from
+  the flags and the API.
 - `status` is read-only:
   - `applied` is `true` once HAProxy routes new connections to this backend. The response to a change
     usually still shows `false`: Obsidian answers before HAProxy has picked the change up, which takes
@@ -125,7 +131,8 @@ Returns the route with `201` if it was created, or `200` if it replaced an exist
 curl -X DELETE localhost:8080/api/v1/routes/srv1.example.com
 ```
 
-Returns `204`, or `404` if there is no such route.
+Returns `204`, or `404` if there is no such route. A route from another provider can't be removed here and
+answers `409`.
 
 ### Replace all routes
 
@@ -137,7 +144,8 @@ curl -X PUT localhost:8080/api/v1/routes -d '{"routes": [
 ```
 
 Sets the complete list of routes in one step: routes not in the request are removed. This suits tools that
-know the full set of routes, such as an operator. The request is checked as a whole: if any route is
+know the full set of routes, such as an operator. Only the `api` provider's routes are replaced; routes from
+other providers stay. The request is checked as a whole: if any route is
 invalid, nothing changes. `{"routes": []}` removes all routes. Returns the new list.
 
 ## Default route
@@ -150,8 +158,8 @@ curl -X PUT localhost:8080/api/v1/default-route -d '{"backend": "10.0.0.7"}'  # 
 curl -X DELETE localhost:8080/api/v1/default-route                           # remove
 ```
 
-It has the same `status` as a route; `connections` counts all players who reached it, whatever hostname
-they used.
+It has the same `source` and `status` as a route; `connections` counts all players who reached it, whatever
+hostname they used.
 
 ## Webhooks
 
@@ -171,7 +179,21 @@ curl -X PUT localhost:8080/api/v1/webhooks -d '{"webhooks": [...]}'   # replace 
 like the bulk replace of routes. Invalid webhooks are rejected with `invalid_webhook`.
 
 `GET` returns webhooks including their header values, which may contain secrets: another reason to restrict
-access to the API.
+access to the API. It lists the webhooks of all providers; removing one from another provider answers `409`.
+
+## Routes from providers
+
+With several [providers](providers.md), reads show their merged result: every route, the default route and every
+webhook, each with the `source` it comes from. When providers claim the same hostname, the one listed first in
+the providers config wins, and reads show that one.
+
+Changes through the API, including the mc-router compatible endpoints, go to the `api` provider:
+
+- A `PUT` sets the `api` provider's entry. If `api` is listed before another provider, it overrides that
+  provider's entry for the same hostname; if it is listed after, the other provider's entry stays in use.
+- A `DELETE` of an entry that only another provider has answers `409` with the code `managed_by_provider`.
+- Without the `api` provider in the providers config, the API is read-only: every change answers `405` with
+  the code `read_only`.
 
 ## Errors
 
@@ -191,6 +213,8 @@ Errors are JSON with a machine-readable code:
 | `invalid_webhook` | 400 | A webhook is invalid: id, URL, format, events, headers or timeout |
 | `id_mismatch` | 400 | The webhook id in the body differs from the one in the path |
 | `not_found` | 404 | The route or endpoint does not exist |
+| `read_only` | 405 | The providers config has no `api` provider, so the API can't change anything |
+| `managed_by_provider` | 409 | The entry comes from another provider and has to be changed there |
 | `unauthorized` | 401 | The bearer token is missing or wrong |
 | `token_unavailable` | 503 | Obsidian cannot read its token file; no request is allowed until it can |
 

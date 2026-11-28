@@ -33,6 +33,9 @@ type Config struct {
 	Mapping map[string]string
 	Default string
 
+	// ProvidersConfig is the JSON file that configures the route providers (see internal/providers).
+	ProvidersConfig string
+
 	ReceiveProxyProtocol bool
 	TrustedProxies       []string
 	UseProxyProtocol     bool
@@ -91,6 +94,8 @@ func Parse(args []string, getenv func(string) string, output io.Writer) (*Config
 
 	fs.Var(mappingValue(c.Mapping), "mapping", "Routes as host=backend, separated by commas or newlines")
 	fs.StringVar(&c.Default, "default", "", "Backend for clients whose hostname has no route")
+
+	fs.StringVar(&c.ProvidersConfig, "providers-config", "", "JSON file that configures where routes come from (api, file, http, kubernetes, docker, kobblestone providers); default: only the api provider")
 
 	fs.BoolVar(&c.ReceiveProxyProtocol, "receive-proxy-protocol", false, "Expect a PROXY protocol header from (trusted) clients")
 	fs.Var((*cidrList)(&c.TrustedProxies), "trusted-proxies", "Addresses/CIDRs allowed to send a PROXY header (all when empty)")
