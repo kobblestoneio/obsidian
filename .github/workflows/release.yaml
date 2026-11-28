@@ -101,7 +101,7 @@ jobs:
 
       - name: Create GitHub release
         run: |
-          args=(--title "Obsidian $TAG" --notes-file "$RUNNER_TEMP/notes.md" --verify-tag)
+          args=(--title "$TAG" --notes-file "$RUNNER_TEMP/notes.md" --verify-tag)
           if [[ "${{ steps.version.outputs.prerelease }}" == "true" ]]; then
             args+=(--prerelease)
           fi
