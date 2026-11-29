@@ -79,7 +79,7 @@ The file contains routes, a default route and webhooks; every field is optional:
 {
   "routes": {
     "srv1.example.com": "10.0.0.5:25565",
-    "srv2.example.com": "srv2.minecraft.svc.cluster.local"
+    "srv2.example.com": {"backend": "srv2.minecraft.svc.cluster.local", "wake": {"hold": "25s"}}
   },
   "default": "10.0.0.7:25565",
   "webhooks": [
@@ -88,9 +88,10 @@ The file contains routes, a default route and webhooks; every field is optional:
 }
 ```
 
-Backends and webhooks have the same format as in the [REST API](api.md) and [webhooks](webhooks.md). The file
-is checked as a whole: if any entry is invalid, or the file has an unknown field, none of it is used and
-Obsidian keeps the previous version.
+A route, and the default route, is a backend, or an object with the `backend` and the route options `sleep` and
+`wake` ([Sleep and wake](sleep.md)). Backends and webhooks have the same format as in the [REST API](api.md)
+and [webhooks](webhooks.md). The file is checked as a whole: if any entry is invalid, or the file has an unknown
+field, none of it is used and Obsidian keeps the previous version.
 
 The file is checked by polling rather than file system notifications, which works for files mounted from a
 Kubernetes ConfigMap: the kubelet updates those by replacing a symlink, which notifications on the file miss.
@@ -164,6 +165,9 @@ All keys start with `<instance>.obsidian.kobblestone.io/`:
 | `hostnames` | Hostnames routed to the Service, comma-separated |
 | `port` | Port of the Service to route to: a number, or the name of one of its ports |
 | `default` | `"true"` makes the Service the default route |
+| `sleep-after` | The routes' `sleep.after` option, a duration such as `"10m"` |
+| `wake` | `"true"` enables the `wake` option with its defaults |
+| `wake-hold`, `wake-motd`, `wake-message` | The `wake` option's settings; each of them enables `wake` |
 
 Without `port`, Obsidian uses the port named `minecraft`, else the Service's only port. A Service with several
 ports and none named `minecraft` needs the annotation, so players are never sent to a port such as RCON by
@@ -264,6 +268,8 @@ spec:
 status:
   hostname: srv1.example.com
   backend: srv1.minecraft.svc.cluster.local:25565
+  wake:            # optional
+    hold: 25s
 ```
 
 Obsidian routes the hostname and backend from the `status`, which the Kobblestone operator writes once it has
@@ -271,6 +277,9 @@ accepted the hostname for the Router and resolved the backend (a `Server`, `Netw
 Obsidian routes exactly what the operator accepted, and leaves the Router's configuration and the meaning of
 backends to Kobblestone. A `Route` without a status yet is not routed. When two `Route`s have the same hostname,
 the older one wins and a warning names both.
+
+`status.wake`, when present, is the route's `wake` option ([Sleep and wake](sleep.md)); the operator sets it for
+servers that hibernate. A malformed `status.wake` is ignored with a warning, and the route is still routed.
 
 The pod's service account needs `get`, `list` and `watch` on `routes.kobblestone.io` in the namespace. This
 provider reads the `v1alpha1` API, which can still change between Kobblestone releases.

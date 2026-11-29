@@ -31,6 +31,7 @@ var (
 		"connection.opened", "connection.failed", "connection.closed",
 		"route.created", "route.updated", "route.deleted",
 		"default-route.set", "default-route.deleted",
+		"route.idle", "route.wake",
 	}
 	MCRouterEvents = []string{
 		"connect", "disconnect", "route-added", "route-removed", "default-route-set", "default-route-removed",
@@ -261,6 +262,9 @@ func RenderLua(list []Webhook) []byte {
 	b.WriteString("  },\n}\n")
 	return []byte(b.String())
 }
+
+// LuaString quotes s as a Lua string literal, for other config files read by HAProxy's Lua scripts.
+func LuaString(s string) string { return luaString(s) }
 
 // luaString quotes s as a Lua string literal. Bytes outside printable ASCII are written as decimal
 // escapes, which Lua reads back byte for byte.

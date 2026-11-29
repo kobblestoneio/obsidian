@@ -17,7 +17,8 @@ COPY --from=build /usr/local/go /usr/local/go
 ENV PATH=/usr/local/go/bin:$PATH CGO_ENABLED=0
 WORKDIR /src
 COPY --from=build /src .
-RUN haproxy -vv | head -1 && go test -tags e2e -count=1 -v -timeout 5m ./e2e/
+ARG E2E_RUN=.
+RUN haproxy -vv | head -1 && go test -tags e2e -count=1 -v -timeout 5m -run "$E2E_RUN" ./e2e/
 
 FROM haproxy:${HAPROXY_VERSION}-alpine
 USER root

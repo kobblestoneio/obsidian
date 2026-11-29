@@ -24,7 +24,8 @@ func (p *APIProvider) Type() string { return TypeAPI }
 func (p *APIProvider) Run(ctx context.Context, update func(State)) error {
 	report := func() {
 		all, fallback := p.Table.Snapshot()
-		s := State{Routes: all, Default: fallback}
+		opts, defOpts := p.Table.Options()
+		s := State{Routes: all, Options: opts, Default: fallback, DefaultOptions: defOpts}
 		if p.Webhooks != nil {
 			s.Webhooks = p.Webhooks.List()
 		}

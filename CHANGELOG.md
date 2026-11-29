@@ -1,5 +1,26 @@
 # Changelog
 
+## v0.3.0-alpha1
+
+A pre-release to try sleep and wake. Image: `ghcr.io/kobblestoneio/obsidian:0.3.0-alpha1` (amd64 and arm64). It is
+not tagged `latest`.
+
+- **Sleep and wake:** two route options for stopping idle servers and starting them again, through webhooks.
+  See [Sleep and wake](docs/sleep.md).
+  - `sleep.after`: Obsidian counts the players online per route and sends `route.idle` when a route had none
+    for that long. The time starts once the server answers a server list ping.
+  - `wake`: a player joining a route whose server is down causes `route.wake` and waits until the server
+    answers (`hold`, 25s by default, at most 60s), then joins as usual. Otherwise the player is disconnected
+    with `message`. Server list pings are answered with `motd` while the server is down.
+- Routes and the default route can have options wherever they come from: objects with `backend`, `sleep` and
+  `wake` in provider documents and the REST API; the keys `sleep-after`, `wake`, `wake-hold`, `wake-motd` and
+  `wake-message` for the `kubernetes` and `docker` providers; `status.wake` of Kobblestone Routes. Plain
+  backend strings stay valid.
+- REST API: route statuses show `players`, the players online through the route; invalid options answer
+  `400` (`invalid_options`). Metrics: `obsidian_route_players`.
+- Webhooks of the `mc-router` format stay unchanged; `route.idle` and `route.wake` exist only in the
+  `obsidian` format.
+
 ## v0.2.0
 
 Image: `ghcr.io/kobblestoneio/obsidian:0.2.0` (amd64 and arm64). Pre-released as `v0.2.0-alpha1`.

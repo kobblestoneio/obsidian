@@ -21,6 +21,7 @@ import (
 // HAProxy is what the metrics need from HAProxy's runtime API.
 type HAProxy interface {
 	RouteCounters(ctx context.Context) (map[string]haproxy.RouteCounters, error)
+	Players(ctx context.Context) (map[string]int, error)
 	WebhookStats(ctx context.Context) (map[string]haproxy.WebhookStats, int64, error)
 }
 
@@ -84,6 +85,12 @@ func (s Sources) write(ctx context.Context, b *strings.Builder) {
 	sample(b, "obsidian_haproxy_up", nil, boolValue(err == nil))
 	if err == nil {
 		writeRoutes(b, hosts, fallback != "", counters)
+		if players, err := s.HAProxy.Players(ctx); err == nil {
+			family(b, "obsidian_route_players", "gauge", "Players online per route: logins and transfers that reached their server.")
+			for _, k := range routeKeys(hosts, fallback != "") {
+				sample(b, "obsidian_route_players", []string{"route", k}, players[k])
+			}
+		}
 	}
 
 	hooks := s.Webhooks.List()
@@ -109,10 +116,7 @@ func (s Sources) write(ctx context.Context, b *strings.Builder) {
 // hostname, the default route with "@default". Counters start again when a route has had no connection for a
 // day (its table entry expires).
 func writeRoutes(b *strings.Builder, hosts []string, hasDefault bool, counters map[string]haproxy.RouteCounters) {
-	keys := slices.Clone(hosts)
-	if hasDefault {
-		keys = append(keys, haproxy.DefaultRouteKey)
-	}
+	keys := routeKeys(hosts, hasDefault)
 	type metric struct {
 		name, kind, help string
 		value            func(haproxy.RouteCounters) int64
@@ -133,6 +137,14 @@ func writeRoutes(b *strings.Builder, hosts []string, hasDefault bool, counters m
 	}
 	family(b, "obsidian_unrouted_connections_total", "counter", "Minecraft connections without a route (and no default route).")
 	sample(b, "obsidian_unrouted_connections_total", nil, counters[haproxy.NoRouteKey].Connections)
+}
+
+func routeKeys(hosts []string, hasDefault bool) []string {
+	keys := slices.Clone(hosts)
+	if hasDefault {
+		keys = append(keys, haproxy.DefaultRouteKey)
+	}
+	return keys
 }
 
 func family(b *strings.Builder, name, kind, help string) {

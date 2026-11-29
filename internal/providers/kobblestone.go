@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/kobblestoneio/obsidian/internal/routes"
 )
 
 // KobblestoneProvider routes the Kobblestone Routes (routes.kobblestone.io/v1alpha1) attached to a Router:
@@ -28,6 +30,8 @@ import (
 //	status:
 //	  hostname: srv1.example.com                       <- routed hostname
 //	  backend: srv1.minecraft.svc.cluster.local:25565  <- routed backend
+//	  wake:                                            <- optional: the route's wake option, written by
+//	    hold: 25s                                         the operator for Servers that hibernate
 //
 // A Route attaches to the Router of its spec.parentRef.name in its own namespace. The hostname and backend come
 // from the status, which the Kobblestone operator writes once it has accepted the hostname for the Router and
@@ -53,6 +57,7 @@ type kobblestoneRoute struct {
 	created  time.Time
 	hostname string
 	backend  string
+	wake     *routes.Wake
 }
 
 func (p *KobblestoneProvider) Name() string { return nameOr(p.ProviderName, TypeKobblestone) }
@@ -101,8 +106,9 @@ func (p *KobblestoneProvider) convert(raw json.RawMessage) (string, kobblestoneR
 			} `json:"parentRef"`
 		} `json:"spec"`
 		Status struct {
-			Hostname string `json:"hostname"`
-			Backend  string `json:"backend"`
+			Hostname string          `json:"hostname"`
+			Backend  string          `json:"backend"`
+			Wake     json.RawMessage `json:"wake"`
 		} `json:"status"`
 	}
 	if err := json.Unmarshal(raw, &r); err != nil {
@@ -112,11 +118,20 @@ func (p *KobblestoneProvider) convert(raw json.RawMessage) (string, kobblestoneR
 	if r.Spec.ParentRef.Name != p.Router {
 		return id, kobblestoneRoute{}, false, nil
 	}
+	// A malformed wake option only loses the option, not the route.
+	var wake *routes.Wake
+	if len(r.Status.Wake) > 0 && string(r.Status.Wake) != "null" {
+		if err := json.Unmarshal(r.Status.Wake, &wake); err != nil {
+			p.log().Warn("ignoring invalid status.wake", "route", id, "error", err)
+			wake = nil
+		}
+	}
 	return id, kobblestoneRoute{
 		id:       id,
 		created:  r.Metadata.CreationTimestamp,
 		hostname: strings.TrimSpace(r.Status.Hostname),
 		backend:  strings.TrimSpace(r.Status.Backend),
+		wake:     wake,
 	}, true, nil
 }
 
@@ -129,7 +144,7 @@ func (p *KobblestoneProvider) state(items map[string]kobblestoneRoute) State {
 	slices.SortFunc(list, func(a, b kobblestoneRoute) int {
 		return cmp.Or(a.created.Compare(b.created), strings.Compare(a.id, b.id))
 	})
-	s := State{Routes: map[string]string{}}
+	s := State{Routes: map[string]string{}, Options: map[string]routes.Options{}}
 	owner := map[string]string{}
 	for _, r := range list {
 		if r.hostname == "" || r.backend == "" {
@@ -142,6 +157,9 @@ func (p *KobblestoneProvider) state(items map[string]kobblestoneRoute) State {
 		}
 		owner[key] = r.id
 		s.Routes[r.hostname] = r.backend
+		if r.wake != nil {
+			s.Options[r.hostname] = routes.Options{Wake: r.wake}
+		}
 	}
 	return s
 }

@@ -12,16 +12,46 @@ import (
 // Document is the format read by the file and http providers:
 //
 //	{
-//	  "routes": {"srv1.example.com": "10.0.0.5:25565", "srv2.example.com": "srv2.minecraft.svc.cluster.local"},
-//	  "default": "10.0.0.7:25565",
+//	  "routes": {
+//	    "srv1.example.com": "10.0.0.5:25565",
+//	    "srv2.example.com": {"backend": "srv2.minecraft.svc.cluster.local", "wake": {"hold": "25s"}}
+//	  },
+//	  "default": {"backend": "10.0.0.7:25565", "sleep": {"after": "10m"}},
 //	  "webhooks": [{"id": "stats", "url": "https://hooks.example.com/minecraft"}]
 //	}
 //
+// A route, and the default route, is either a backend or an object with the backend and the route's options.
 // Every field is optional. Unknown fields are an error, so typos don't go unnoticed.
 type Document struct {
-	Routes   map[string]string  `json:"routes"`
-	Default  string             `json:"default"`
-	Webhooks []webhooks.Webhook `json:"webhooks"`
+	Routes   map[string]RouteValue `json:"routes"`
+	Default  *RouteValue           `json:"default"`
+	Webhooks []webhooks.Webhook    `json:"webhooks"`
+}
+
+// RouteValue is a route in a document: "host:port", or {"backend": "host:port", "sleep": ..., "wake": ...}.
+type RouteValue struct {
+	Backend string `json:"backend"`
+	routes.Options
+}
+
+func (v *RouteValue) UnmarshalJSON(b []byte) error {
+	var s string
+	if err := json.Unmarshal(b, &s); err == nil {
+		*v = RouteValue{Backend: s}
+		return nil
+	}
+	var obj struct {
+		Backend string        `json:"backend"`
+		Sleep   *routes.Sleep `json:"sleep"`
+		Wake    *routes.Wake  `json:"wake"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&obj); err != nil {
+		return fmt.Errorf("a route is a backend string or an object with backend, sleep and wake: %w", err)
+	}
+	*v = RouteValue{Backend: obj.Backend, Options: routes.Options{Sleep: obj.Sleep, Wake: obj.Wake}}
+	return nil
 }
 
 // ParseDocument parses and validates a document. Unlike the discovery providers, a document is written as a
@@ -33,8 +63,9 @@ func ParseDocument(b []byte) (State, error) {
 	if err := dec.Decode(&d); err != nil {
 		return State{}, err
 	}
+	s := State{Routes: map[string]string{}, Options: map[string]routes.Options{}, Webhooks: d.Webhooks}
 	seen := map[string]bool{}
-	for host, backend := range d.Routes {
+	for host, v := range d.Routes {
 		h, err := routes.NormalizeHost(host)
 		if err != nil {
 			return State{}, err
@@ -43,14 +74,25 @@ func ParseDocument(b []byte) (State, error) {
 			return State{}, &routes.DuplicateHostError{Host: h}
 		}
 		seen[h] = true
-		if _, err := routes.NormalizeBackend(backend); err != nil {
+		if _, err := routes.NormalizeBackend(v.Backend); err != nil {
 			return State{}, fmt.Errorf("route %s: %w", host, err)
 		}
+		if _, err := v.Options.Normalize(); err != nil {
+			return State{}, fmt.Errorf("route %s: %w", host, err)
+		}
+		s.Routes[host] = v.Backend
+		if !v.Options.IsZero() {
+			s.Options[host] = v.Options
+		}
 	}
-	if d.Default != "" {
-		if _, err := routes.NormalizeBackend(d.Default); err != nil {
+	if d.Default != nil && d.Default.Backend != "" {
+		if _, err := routes.NormalizeBackend(d.Default.Backend); err != nil {
 			return State{}, fmt.Errorf("default: %w", err)
 		}
+		if _, err := d.Default.Options.Normalize(); err != nil {
+			return State{}, fmt.Errorf("default: %w", err)
+		}
+		s.Default, s.DefaultOptions = d.Default.Backend, d.Default.Options
 	}
 	ids := map[string]bool{}
 	for i := range d.Webhooks {
@@ -62,8 +104,5 @@ func ParseDocument(b []byte) (State, error) {
 		}
 		ids[d.Webhooks[i].ID] = true
 	}
-	if d.Routes == nil {
-		d.Routes = map[string]string{}
-	}
-	return State{Routes: d.Routes, Default: d.Default, Webhooks: d.Webhooks}, nil
+	return s, nil
 }

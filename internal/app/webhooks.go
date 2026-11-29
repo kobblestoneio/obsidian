@@ -159,3 +159,15 @@ func (r *routeEvents) run(ctx context.Context) {
 		}
 	}
 }
+
+// sendIdle passes a route.idle event to HAProxy, which sends it to the webhooks that want it.
+func sendIdle(ctx context.Context, runtime *haproxy.Runtime, key, backend string, idle time.Duration) error {
+	out, err := runtime.Exec(ctx, fmt.Sprintf("obsidian event route idle %s %s %d", key, backend, idle.Milliseconds()))
+	if err != nil {
+		return err
+	}
+	if out = strings.TrimSpace(out); out != "ok" {
+		return fmt.Errorf("haproxy: %s", out)
+	}
+	return nil
+}

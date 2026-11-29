@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kobblestoneio/obsidian/internal/router"
 	"github.com/kobblestoneio/obsidian/internal/routes"
@@ -18,6 +19,7 @@ import (
 type fakeStatus struct {
 	table       *routes.Table
 	connections map[string]int
+	players     map[string]int
 	connErr     error
 	unknown     bool
 }
@@ -39,6 +41,10 @@ func (f *fakeStatus) Applied() (map[string]string, string, bool) {
 
 func (f *fakeStatus) Connections(context.Context) (map[string]int, error) {
 	return f.connections, f.connErr
+}
+
+func (f *fakeStatus) Players(context.Context) (map[string]int, error) {
+	return f.players, f.connErr
 }
 
 func newHandler(o Options) (http.Handler, *routes.Table, *fakeStatus) {
@@ -318,5 +324,50 @@ func TestWebhooksAPI(t *testing.T) {
 	}
 	if rec := do(t, h, "GET", "/api/v1/webhooks/a", ""); rec.Code != http.StatusNotFound {
 		t.Errorf("GET deleted = %d", rec.Code)
+	}
+}
+
+func TestV1RouteOptions(t *testing.T) {
+	h, table, st := newHandler(Options{})
+	st.players = map[string]int{"srv1.example.com": 2}
+	rec := do(t, h, "PUT", "/api/v1/routes/srv1.example.com", `{"backend": "10.0.0.5", "wake": {"hold": "10s"}, "sleep": {"after": "15m"}}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("PUT = %d %s", rec.Code, rec.Body)
+	}
+	got := decode[Route](t, rec)
+	if got.Wake == nil || got.Wake.Hold != routes.Duration(10*time.Second) || got.Wake.MOTD != routes.DefaultMOTD || got.Sleep == nil {
+		t.Errorf("PUT response = %+v", got)
+	}
+	if got.Status.Players == nil || *got.Status.Players != 2 {
+		t.Errorf("players = %v", got.Status.Players)
+	}
+	if _, o, _ := table.GetRoute("srv1.example.com"); o.Sleep == nil || o.Wake == nil {
+		t.Errorf("table options = %+v", o)
+	}
+	rec = do(t, h, "GET", "/api/v1/routes", "")
+	if list := decode[RouteList](t, rec); len(list.Routes) != 1 || list.Routes[0].Wake == nil {
+		t.Errorf("GET routes = %s", rec.Body)
+	}
+
+	rec = do(t, h, "PUT", "/api/v1/routes/srv1.example.com", `{"backend": "10.0.0.5", "wake": {"hold": "10m"}}`)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "invalid_options") {
+		t.Errorf("invalid hold = %d %s", rec.Code, rec.Body)
+	}
+
+	rec = do(t, h, "PUT", "/api/v1/default-route", `{"backend": "localhost:25566", "sleep": {"after": "60s"}}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("PUT default = %d %s", rec.Code, rec.Body)
+	}
+	rec = do(t, h, "GET", "/api/v1/default-route", "")
+	if d := decode[DefaultRoute](t, rec); d.Sleep == nil || d.Sleep.After != routes.Duration(time.Minute) {
+		t.Errorf("GET default = %s", rec.Body)
+	}
+
+	rec = do(t, h, "PUT", "/api/v1/routes", `{"routes": [{"hostname": "srv2.example.com", "backend": "10.0.0.6", "wake": {}}]}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PUT routes = %d %s", rec.Code, rec.Body)
+	}
+	if _, o, _ := table.GetRoute("srv2.example.com"); o.Wake == nil {
+		t.Errorf("srv2 options = %+v", o)
 	}
 }

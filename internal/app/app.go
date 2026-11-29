@@ -2,6 +2,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -20,6 +21,7 @@ import (
 	"github.com/kobblestoneio/obsidian/internal/providers"
 	"github.com/kobblestoneio/obsidian/internal/router"
 	"github.com/kobblestoneio/obsidian/internal/routes"
+	"github.com/kobblestoneio/obsidian/internal/sleep"
 	"github.com/kobblestoneio/obsidian/internal/webhooks"
 )
 
@@ -90,6 +92,9 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 	if err := haproxy.WriteFileAtomic(files.WebhooksLua(), haproxy.WebhooksScript); err != nil {
 		return err
 	}
+	if err := haproxy.WriteFileAtomic(files.SleepLua(), haproxy.SleepScript); err != nil {
+		return err
+	}
 	if err := haproxy.WriteFileAtomic(files.Config(), []byte(rendered)); err != nil {
 		return err
 	}
@@ -108,6 +113,21 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 	hookSync := &webhookSync{store: hooks, files: files, runtime: runtime, log: log.With("component", "webhooks")}
 	if err := hookSync.writeConfig(); err != nil {
 		return err
+	}
+	wakeSync := &sleep.WakeSync{Table: table, Path: files.WakeConf(), Runtime: runtime, MaxHold: cfg.IdleTimeout - time.Second, Log: log.With("component", "wake")}
+	if err := wakeSync.WriteConfig(); err != nil {
+		return err
+	}
+	idle := &sleep.Watcher{
+		Table:   table,
+		Players: runtime.Players,
+		Ping: func(ctx context.Context, backend, host string) bool {
+			return sleep.Ping(ctx, backend, cmp.Or(host, "localhost"), cfg.UseProxyProtocol, 2*time.Second)
+		},
+		Idle: func(ctx context.Context, key, backend string, d time.Duration) error {
+			return sendIdle(ctx, runtime, key, backend, d)
+		},
+		Log: log.With("component", "sleep"),
 	}
 	// Routes the providers report at startup are the starting state, not changes; only later ones become
 	// webhook events.
@@ -138,6 +158,8 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 		// runtime socket, so wait for it instead of failing the first update.
 		if waitReady(ctx, runtime) {
 			go hookSync.run(ctx)
+			go wakeSync.Run(ctx)
+			go idle.Run(ctx)
 			go events.run(ctx)
 			syncer.Run(ctx)
 		}
@@ -247,6 +269,8 @@ func (s status) Connections(ctx context.Context) (map[string]int, error) {
 	return s.runtime.Connections(ctx)
 }
 
+func (s status) Players(ctx context.Context) (map[string]int, error) { return s.runtime.Players(ctx) }
+
 // waitReady polls the runtime API until HAProxy answers. It returns false when ctx is cancelled.
 func waitReady(ctx context.Context, runtime *haproxy.Runtime) bool {
 	for {
@@ -273,6 +297,8 @@ func params(cfg *config.Config, files haproxy.Files) haproxy.Params {
 		MetricsSocket:        files.MetricsSocket(),
 		WebhooksScript:       files.WebhooksLua(),
 		WebhooksConfig:       files.WebhooksConf(),
+		SleepScript:          files.SleepLua(),
+		WakeConfig:           files.WakeConf(),
 		RoutesMap:            files.RoutesMap(),
 		DefaultMap:           files.DefaultMap(),
 		ReceiveProxyProtocol: cfg.ReceiveProxyProtocol,

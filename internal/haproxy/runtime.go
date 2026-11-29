@@ -213,6 +213,24 @@ func (r *Runtime) Connections(ctx context.Context) (map[string]int, error) {
 	return conns, nil
 }
 
+// Players returns the players online per route key (hostname or DefaultRouteKey): logins and transfers that
+// went on to their server. Routes without players may be missing.
+func (r *Runtime) Players(ctx context.Context) (map[string]int, error) {
+	out, err := r.Exec(ctx, "show table "+PlayersTable)
+	if err != nil {
+		return nil, err
+	}
+	counters, err := parseRouteTable(out)
+	if err != nil {
+		return nil, err
+	}
+	players := make(map[string]int, len(counters))
+	for k, c := range counters {
+		players[k] = int(c.Current)
+	}
+	return players, nil
+}
+
 // RouteCounters returns the counters per route key (hostname, DefaultRouteKey or NoRouteKey). Routes
 // without connections in the last day may be missing.
 func (r *Runtime) RouteCounters(ctx context.Context) (map[string]RouteCounters, error) {

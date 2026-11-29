@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"regexp"
 
+	"github.com/kobblestoneio/obsidian/internal/routes"
 	"github.com/kobblestoneio/obsidian/internal/webhooks"
 )
 
@@ -41,8 +42,12 @@ const (
 type State struct {
 	// Routes maps hostnames to backends ("host[:port]"). Both are validated by the Aggregator.
 	Routes map[string]string
+	// Options holds the options of routes that have any, keyed like Routes.
+	Options map[string]routes.Options
 	// Default is the backend for hostnames without a route; empty when the provider sets none.
 	Default string
+	// DefaultOptions are the options of the default route.
+	DefaultOptions routes.Options
 	// Webhooks to create. Providers without webhooks leave this nil.
 	Webhooks []webhooks.Webhook
 }
@@ -79,6 +84,13 @@ const (
 	KeyPort = "port"
 	// KeyDefault, set to "true", makes the resource the default route.
 	KeyDefault = "default"
+	// KeySleepAfter sets the routes' sleep.after option (a duration such as "10m").
+	KeySleepAfter = "sleep-after"
+	// KeyWake, set to "true", enables the wake option with its defaults; the wake-* keys enable it too.
+	KeyWake        = "wake"
+	KeyWakeHold    = "wake-hold"
+	KeyWakeMOTD    = "wake-motd"
+	KeyWakeMessage = "wake-message"
 )
 
 // DNS label: also used for provider names, so they are safe in logs, metrics labels and the API.

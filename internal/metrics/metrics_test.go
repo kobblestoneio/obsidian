@@ -26,6 +26,10 @@ func (fakeHAProxy) RouteCounters(context.Context) (map[string]haproxy.RouteCount
 	}, nil
 }
 
+func (fakeHAProxy) Players(context.Context) (map[string]int, error) {
+	return map[string]int{"a.example": 1}, nil
+}
+
 func (fakeHAProxy) WebhookStats(context.Context) (map[string]haproxy.WebhookStats, int64, error) {
 	return map[string]haproxy.WebhookStats{"stats": {Succeeded: 7, Failed: 1}}, 2, nil
 }

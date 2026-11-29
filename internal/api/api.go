@@ -24,6 +24,8 @@ type Status interface {
 	Applied() (routes map[string]string, fallback string, known bool)
 	// Connections returns the current connections per route key (hostname, or "@default").
 	Connections(ctx context.Context) (map[string]int, error)
+	// Players returns the players online per route key (hostname, or "@default").
+	Players(ctx context.Context) (map[string]int, error)
 }
 
 // Options configure the API handler.

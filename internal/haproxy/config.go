@@ -18,6 +18,9 @@ var LuaScript []byte
 //go:embed webhooks.lua
 var WebhooksScript []byte
 
+//go:embed sleep.lua
+var SleepScript []byte
+
 //go:embed haproxy.cfg.tmpl
 var configTemplate string
 
@@ -36,6 +39,8 @@ type Params struct {
 	LuaFile        string
 	WebhooksScript string
 	WebhooksConfig string
+	SleepScript    string // sleep.lua: wake
+	WakeConfig     string
 	MetricsSocket  string // internal Prometheus exporter, read by obsidian's /metrics
 	RoutesMap      string
 	DefaultMap     string
@@ -46,9 +51,10 @@ type Params struct {
 	ClientsToAllow       []string
 	ClientsToDeny        []string
 	ConnectionRateLimit  int
-	MaxConnections       int // required: HAProxy's own default is derived from the file limit
-	Threads              int // required: HAProxy's own default is one thread per CPU of the node
-	MaxRoutes            int // size of the per-route connection table; 0 uses DefaultMaxRoutes
+	MaxConnections       int    // required: HAProxy's own default is derived from the file limit
+	Threads              int    // required: HAProxy's own default is one thread per CPU of the node
+	MaxRoutes            int    // size of the per-route connection table; 0 uses DefaultMaxRoutes
+	PlayersTable         string // set by RenderConfig
 
 	DNSServers []string // "ip:port"; empty uses the nameservers from /etc/resolv.conf
 	DNSFamily  string   // "ipv4" or "ipv6": the address family preferred for backend names
@@ -57,6 +63,9 @@ type Params struct {
 
 	DialTimeout      time.Duration
 	HandshakeTimeout time.Duration
+	// WakeInspectDelay bounds how long a connection may wait in the backend for its server (the longest wake
+	// hold, plus the probes); 0 uses DefaultWakeInspectDelay.
+	WakeInspectDelay time.Duration
 	IdleTimeout      time.Duration
 	ShutdownTimeout  time.Duration
 }
@@ -70,6 +79,8 @@ func (f Files) Config() string        { return filepath.Join(f.Dir, "haproxy.cfg
 func (f Files) Lua() string           { return filepath.Join(f.Dir, "minecraft.lua") }
 func (f Files) WebhooksLua() string   { return filepath.Join(f.Dir, "webhooks.lua") }
 func (f Files) WebhooksConf() string  { return filepath.Join(f.Dir, "webhooks.conf.lua") }
+func (f Files) SleepLua() string      { return filepath.Join(f.Dir, "sleep.lua") }
+func (f Files) WakeConf() string      { return filepath.Join(f.Dir, "wake.conf.lua") }
 func (f Files) RoutesMap() string     { return filepath.Join(f.Dir, "routes.map") }
 func (f Files) DefaultMap() string    { return filepath.Join(f.Dir, "default.map") }
 func (f Files) RuntimeSocket() string { return filepath.Join(f.Dir, "haproxy.sock") }
@@ -79,11 +90,22 @@ func (f Files) MetricsSocket() string { return filepath.Join(f.Dir, "metrics.soc
 // caps how many routes get a connection count.
 const DefaultMaxRoutes = 100000
 
+// PlayersTable counts the players online per route (logins and transfers that reached their server), for the
+// sleep option. Keyed like RouteTable.
+const PlayersTable = "players"
+
+// DefaultWakeInspectDelay covers routes.MaxHold (60s) and the probes after it.
+const DefaultWakeInspectDelay = 70 * time.Second
+
 // RenderConfig renders haproxy.cfg.
 func RenderConfig(p Params) (string, error) {
 	if p.MaxRoutes == 0 {
 		p.MaxRoutes = DefaultMaxRoutes
 	}
+	if p.WakeInspectDelay == 0 {
+		p.WakeInspectDelay = DefaultWakeInspectDelay
+	}
+	p.PlayersTable = PlayersTable
 	var b strings.Builder
 	if err := tmpl.Execute(&b, p); err != nil {
 		return "", err

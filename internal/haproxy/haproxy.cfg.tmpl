@@ -10,6 +10,7 @@ global
     httpclient.resolvers.prefer {{ .DNSFamily }}
     lua-load {{ .LuaFile }}
     lua-load {{ .WebhooksScript }} {{ .WebhooksConfig }}
+    lua-load {{ .SleepScript }} {{ .WakeConfig }} {{ if .UseProxyProtocol }}1{{ else }}0{{ end }}
     maxconn {{ .MaxConnections }}
     nbthread {{ .Threads }}
 
@@ -63,8 +64,10 @@ frontend minecraft
     tcp-request content lua.minecraft_dns_before {{ .DNSHold.Milliseconds }} if { var(txn.mc_name) -m found }
     tcp-request content do-resolve(txn.mc_ip,dns,{{ .DNSFamily }}) var(txn.mc_name) if { var(txn.mc_name) -m found } !{ var(txn.mc_dns_stale) -m found }
     tcp-request content lua.minecraft_dns_after {{ .DNSStale.Milliseconds }} if { var(txn.mc_name) -m found } !{ var(txn.mc_dns_stale) -m found }
-    tcp-request content reject unless { var(txn.mc_ip) -m found }
-    tcp-request content set-dst var(txn.mc_ip)
+    # Routes with the wake option go on without an address: their server may be stopped (sleep.lua).
+    tcp-request content lua.minecraft_wake_check
+    tcp-request content reject unless { var(txn.mc_ip) -m found } or { var(txn.mc_wake) -m found }
+    tcp-request content set-dst var(txn.mc_ip) if { var(txn.mc_ip) -m found }
     tcp-request content set-dst-port var(txn.mc_dst),field(3,/)
     tcp-request content track-sc0 var(txn.mc_route)
     tcp-request content sc-inc-gpc(0,0) if { var(txn.mc_state) -m int 2 }
@@ -86,7 +89,20 @@ resolvers dns
     hold valid {{ duration .DNSHold }}
 
 backend be_minecraft
+    # Wake (sleep.lua): a login to a route whose server is down waits here for it, up to the route's hold time;
+    # the backend's own inspect-delay covers the longest hold. Connections it can't route are answered by
+    # minecraft_sleeping.
+    tcp-request inspect-delay {{ duration .WakeInspectDelay }}
+    tcp-request content set-var(txn.mc_players) var(txn.mc_route),table_conn_cur({{ .PlayersTable }}) if { var(txn.mc_wake) -m found }
+    tcp-request content lua.minecraft_wake if { var(txn.mc_wake) -m found }
+    tcp-request content use-service lua.minecraft_sleeping if { var(txn.mc_sleep) -m found }
+    # Players online per route: logins and transfers that go on to their server. obsidian reads it ("show table
+    # {{ .PlayersTable }}") for the sleep option.
+    tcp-request content track-sc2 var(txn.mc_route) table {{ .PlayersTable }} if { var(txn.mc_state) -m int 2 } or { var(txn.mc_state) -m int 3 }
     server dynamic 0.0.0.0:0{{ if .UseProxyProtocol }} send-proxy-v2{{ end }}
+
+backend {{ .PlayersTable }}
+    stick-table type string len 256 size {{ .MaxRoutes }} expire 1d store conn_cur
 
 # Prometheus exporter for obsidian's /metrics on the API port; only reachable through this socket.
 frontend metrics_internal

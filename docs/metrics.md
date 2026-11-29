@@ -25,6 +25,7 @@ Counted by HAProxy per route. `route` is the route's hostname, or `@default` for
 | Metric | Type | Description |
 |---|---|---|
 | `obsidian_route_connections` | gauge | Open connections |
+| `obsidian_route_players` | gauge | Players online: logins and transfers that reached their server |
 | `obsidian_route_connections_total` | counter | Connections |
 | `obsidian_route_logins_total` | counter | Logins (players joining) |
 | `obsidian_route_status_pings_total` | counter | Server list pings |
@@ -60,7 +61,7 @@ from zero again when it has had no connection for a day, and after a restart.
 
 ```promql
 # Players online per server
-sum by (route) (obsidian_route_connections)
+sum by (route) (obsidian_route_players)
 
 # Logins per hour
 sum by (route) (increase(obsidian_route_logins_total[1h]))

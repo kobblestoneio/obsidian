@@ -42,6 +42,8 @@ command line flags and REST API, so tools that manage mc-router can manage Obsid
   the last known address if DNS fails briefly.
 - **Webhooks** for player connections and route changes, sent by HAProxy in the background, in Obsidian's
   own format or mc-router's.
+- **Sleep and wake:** webhooks when a server has been empty for a while and when a player wants to join a
+  stopped one, while Obsidian holds the player until the server is up and answers the server list for it.
 - **Prometheus metrics** per route (players online, logins, pings, traffic) and from HAProxy.
 
 ## Quick start
@@ -138,6 +140,7 @@ See [configuration](docs/configuration.md) for all options. The REST API is mean
 - [Providers](docs/providers.md): routes from files, URLs, Kubernetes and Docker
 - [REST API](docs/api.md): managing routes, compatibility with mc-router, the OpenAPI document
 - [Webhooks](docs/webhooks.md): events, payloads and delivery
+- [Sleep and wake](docs/sleep.md): stopping idle servers and starting them when a player joins, through webhooks
 - [Metrics](docs/metrics.md): what `/metrics` reports
 - [Architecture](docs/architecture.md): how routing, route updates and DNS work inside
 - [Development](docs/development.md): building, testing and the roadmap

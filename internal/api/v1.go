@@ -17,6 +17,8 @@ import (
 type Route struct {
 	Hostname string `json:"hostname"`
 	Backend  string `json:"backend"`
+	// Sleep and Wake are the route's options.
+	routes.Options
 	// Source is the name of the provider the route comes from, as configured; ignored in requests.
 	Source string       `json:"source,omitempty"`
 	Status *RouteStatus `json:"status,omitempty"`
@@ -28,13 +30,17 @@ type RouteStatus struct {
 	Applied bool `json:"applied"`
 	// Connections is the number of open connections through the route; null when HAProxy could not be asked.
 	Connections *int `json:"connections"`
+	// Players is the number of players online through the route (logins and transfers that reached the
+	// server); null when HAProxy could not be asked.
+	Players *int `json:"players"`
 }
 
 // DefaultRoute is the backend for hostnames without a route.
 type DefaultRoute struct {
-	Backend string       `json:"backend"`
-	Source  string       `json:"source,omitempty"`
-	Status  *RouteStatus `json:"status,omitempty"`
+	Backend string `json:"backend"`
+	routes.Options
+	Source string       `json:"source,omitempty"`
+	Status *RouteStatus `json:"status,omitempty"`
 }
 
 // RouteList is the body of GET and PUT /api/v1/routes.
@@ -45,6 +51,7 @@ type RouteList struct {
 type routeInput struct {
 	Hostname string `json:"hostname"`
 	Backend  string `json:"backend"`
+	routes.Options
 }
 
 // v1 writes to the api provider's table and reads the merged table of all providers.
@@ -77,6 +84,7 @@ type statusView struct {
 	fallback    string
 	known       bool
 	connections map[string]int // nil when unavailable
+	players     map[string]int // nil when unavailable
 }
 
 func (a *v1) view(ctx context.Context) statusView {
@@ -87,28 +95,33 @@ func (a *v1) view(ctx context.Context) statusView {
 	if c, err := a.status.Connections(ctx); err == nil {
 		v.connections = c
 	}
+	if p, err := a.status.Players(ctx); err == nil {
+		v.players = p
+	}
 	return v
 }
 
 func (v statusView) route(host, backend string) *RouteStatus {
 	return &RouteStatus{
 		Applied:     v.known && v.applied[host] == router.Encode(backend),
-		Connections: v.count(host),
+		Connections: count(v.connections, host),
+		Players:     count(v.players, host),
 	}
 }
 
 func (v statusView) defaultRoute(backend string) *RouteStatus {
 	return &RouteStatus{
 		Applied:     v.known && v.fallback == router.Encode(backend),
-		Connections: v.count(haproxy.DefaultRouteKey),
+		Connections: count(v.connections, haproxy.DefaultRouteKey),
+		Players:     count(v.players, haproxy.DefaultRouteKey),
 	}
 }
 
-func (v statusView) count(key string) *int {
-	if v.connections == nil {
+func count(m map[string]int, key string) *int {
+	if m == nil {
 		return nil
 	}
-	n := v.connections[key]
+	n := m[key]
 	return &n
 }
 
@@ -136,10 +149,11 @@ func managedElsewhere(w http.ResponseWriter, what, source string) {
 
 func (a *v1) listRoutes(w http.ResponseWriter, r *http.Request) {
 	all, _ := a.merged.Snapshot()
+	opts, _ := a.merged.Options()
 	v := a.view(r.Context())
 	list := RouteList{Routes: make([]Route, 0, len(all))}
 	for host, backend := range all {
-		list.Routes = append(list.Routes, Route{Hostname: host, Backend: backend, Source: a.source(host), Status: v.route(host, backend)})
+		list.Routes = append(list.Routes, Route{Hostname: host, Backend: backend, Options: opts[host], Source: a.source(host), Status: v.route(host, backend)})
 	}
 	slices.SortFunc(list.Routes, func(x, y Route) int { return strings.Compare(x.Hostname, y.Hostname) })
 	writeJSON(w, http.StatusOK, list)
@@ -158,6 +172,7 @@ func (a *v1) replaceRoutes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	next := make(map[string]string, len(req.Routes))
+	nextOpts := map[string]routes.Options{}
 	for _, rt := range req.Routes {
 		host, err := routes.NormalizeHost(rt.Hostname)
 		if err != nil {
@@ -169,8 +184,9 @@ func (a *v1) replaceRoutes(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		next[host] = rt.Backend
+		nextOpts[host] = rt.Options
 	}
-	if err := a.table.ReplaceAll(next); err != nil {
+	if err := a.table.ReplaceRoutes(next, nextOpts); err != nil {
 		writeTableError(w, err)
 		return
 	}
@@ -182,12 +198,12 @@ func (a *v1) getRoute(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	backend, found := a.merged.Get(host)
+	backend, opts, found := a.merged.GetRoute(host)
 	if !found {
 		writeError(w, http.StatusNotFound, "not_found", "no route for "+host)
 		return
 	}
-	writeJSON(w, http.StatusOK, Route{Hostname: host, Backend: backend, Source: a.source(host), Status: a.view(r.Context()).route(host, backend)})
+	writeJSON(w, http.StatusOK, Route{Hostname: host, Backend: backend, Options: opts, Source: a.source(host), Status: a.view(r.Context()).route(host, backend)})
 }
 
 func (a *v1) putRoute(w http.ResponseWriter, r *http.Request) {
@@ -208,16 +224,16 @@ func (a *v1) putRoute(w http.ResponseWriter, r *http.Request) {
 	}
 	// The api provider has the highest priority, so a route set here overrides one from another provider.
 	_, existed := a.table.Get(host)
-	if err := a.table.Set(host, req.Backend); err != nil {
+	if err := a.table.SetRoute(host, req.Backend, req.Options); err != nil {
 		writeTableError(w, err)
 		return
 	}
-	backend, _ := a.table.Get(host)
+	backend, opts, _ := a.table.GetRoute(host)
 	status := http.StatusOK
 	if !existed {
 		status = http.StatusCreated
 	}
-	writeJSON(w, status, Route{Hostname: host, Backend: backend, Source: a.apiName, Status: a.view(r.Context()).route(host, backend)})
+	writeJSON(w, status, Route{Hostname: host, Backend: backend, Options: opts, Source: a.apiName, Status: a.view(r.Context()).route(host, backend)})
 }
 
 func (a *v1) deleteRoute(w http.ResponseWriter, r *http.Request) {
@@ -237,17 +253,18 @@ func (a *v1) deleteRoute(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *v1) getDefault(w http.ResponseWriter, r *http.Request) {
-	_, fallback := a.merged.Snapshot()
+	fallback, opts := a.merged.GetDefault()
 	if fallback == "" {
 		writeError(w, http.StatusNotFound, "not_found", "no default route")
 		return
 	}
-	writeJSON(w, http.StatusOK, DefaultRoute{Backend: fallback, Source: a.defaultSource(), Status: a.view(r.Context()).defaultRoute(fallback)})
+	writeJSON(w, http.StatusOK, DefaultRoute{Backend: fallback, Options: opts, Source: a.defaultSource(), Status: a.view(r.Context()).defaultRoute(fallback)})
 }
 
 func (a *v1) putDefault(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Backend string `json:"backend"`
+		routes.Options
 	}
 	if err := readJSON(w, r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_request", "invalid JSON: "+err.Error())
@@ -258,16 +275,16 @@ func (a *v1) putDefault(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, before := a.table.Snapshot()
-	if err := a.table.SetDefault(req.Backend); err != nil {
+	if err := a.table.SetDefaultRoute(req.Backend, req.Options); err != nil {
 		writeTableError(w, err)
 		return
 	}
-	_, fallback := a.table.Snapshot()
+	fallback, opts := a.table.GetDefault()
 	status := http.StatusOK
 	if before == "" {
 		status = http.StatusCreated
 	}
-	writeJSON(w, status, DefaultRoute{Backend: fallback, Source: a.apiName, Status: a.view(r.Context()).defaultRoute(fallback)})
+	writeJSON(w, status, DefaultRoute{Backend: fallback, Options: opts, Source: a.apiName, Status: a.view(r.Context()).defaultRoute(fallback)})
 }
 
 func (a *v1) deleteDefault(w http.ResponseWriter, r *http.Request) {
@@ -302,6 +319,8 @@ func writeTableError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusBadRequest, "invalid_hostname", err.Error())
 	case errors.Is(err, routes.ErrInvalidBackend):
 		writeError(w, http.StatusBadRequest, "invalid_backend", err.Error())
+	case errors.Is(err, routes.ErrInvalidOptions):
+		writeError(w, http.StatusBadRequest, "invalid_options", err.Error())
 	default:
 		writeError(w, http.StatusInternalServerError, "internal", err.Error())
 	}

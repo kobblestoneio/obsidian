@@ -12,7 +12,11 @@ Windows: unit tests run anywhere, end-to-end tests need Linux (`docker build --t
 - `cmd/obsidian`: entry point. `internal/app` wires everything (also used by the e2e tests in-process).
 - `internal/haproxy`: `minecraft.lua` (handshake and Login Start parser, embedded), `webhooks.lua` (webhooks:
   a filter for connection events, `obsidian event` / `obsidian webhooks reload` runtime commands, a queue and
-  sender tasks using `core.httpclient`; its config is the Lua table `internal/webhooks.RenderLua` writes), `haproxy.cfg.tmpl` (embedded), runtime API
+  sender tasks using `core.httpclient`; its config is the Lua table `internal/webhooks.RenderLua` writes),
+  `sleep.lua` (the `wake` option: `minecraft_wake_check` in the frontend, `minecraft_wake` in the backend
+  probes the server with a status ping over `core.tcp()` and holds logins, the `minecraft_sleeping` service
+  answers in place of a server that is down, `obsidian wake reload`; its config is the Lua table
+  `internal/sleep.RenderWakeLua` writes), `haproxy.cfg.tmpl` (embedded), runtime API
   client (`UpdateMap` = changed entries only, `ReplaceMap` = atomic prepare/add/commit, both via
   `ExecBatch`: `;`-joined commands), process supervision.
 - `internal/router`: encodes backends as `ip/<addr>/<port>` or `dns/<name>/<port>` and sends HAProxy the
@@ -30,7 +34,13 @@ Windows: unit tests run anywhere, end-to-end tests need Linux (`docker build --t
   `kobblestone.go`. The kobblestone provider selects Routes by `spec.parentRef.name` and routes
   `status.hostname` to `status.backend` (what the operator accepted and resolved); it must not read `Router`s,
   which only the operator manages.
-- `internal/routes`: route table and host/backend validation. Hostnames are restricted to DNS characters, which
+- `internal/sleep`: the Go side of the route options `sleep` and `wake` (docs/sleep.md). `Watcher` reads the
+  `players` stick table (logins and transfers that reached their server, `track-sc2` in the backend) and sends
+  `route.idle` through `obsidian event route idle`; its timer starts only once the backend answers `Ping`.
+  `WakeSync` writes the wake config for `sleep.lua`, with holds capped below `--idle-timeout` (HAProxy's client
+  timeout runs while a login waits, and `tcp-request` rules can't change it).
+- `internal/routes`: route table (`table.go`; each route has optional `Options`, `options.go`) and host/backend
+  validation. Hostnames are restricted to DNS characters, which
   is what keeps them safe inside runtime API commands; keep it that way.
 - `internal/metrics`: `/metrics` in the Prometheus text format, written by hand (no client library): Obsidian's
   metrics, the per-route stick table counters, then HAProxy's exporter read from its internal unix socket
@@ -65,7 +75,12 @@ Windows: unit tests run anywhere, end-to-end tests need Linux (`docker build --t
   `/healthz` stays not ready until every provider has reported once.
 - Route changes must not reload HAProxy (runtime map updates only). A reload leaves old workers alive for as long as
   players stay connected. Changes to `haproxy.cfg` itself currently need a restart.
-- The Lua script must never consume or modify client data; it only peeks and sets `txn.mc_*` variables.
+- The Lua script must never consume or modify client data; it only peeks and sets `txn.mc_*` variables. The
+  one exception is `minecraft_sleeping` (`sleep.lua`), which replaces the server for connections that never
+  reach one. Actions may wait (`core.msleep`) only within the inspect-delay of their section: the frontend's is
+  the handshake timeout, so waiting for a server happens in the backend, whose delay covers `routes.MaxHold`.
+- Route options travel with their route: the provider that wins a hostname (or the default route) also
+  supplies its options; they are never merged across providers. Invalid options are dropped, the route kept.
 - `do-resolve` ignores the resolvers' `hold nx/timeout/other` settings (those apply to servers only); stale
   answers come from the Lua cache. `e2e/dns_test.go` has a fake DNS server for testing this.
 - Flag names follow mc-router where the feature exists there; the Kobblestone operator passes them

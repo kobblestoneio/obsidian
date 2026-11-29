@@ -195,6 +195,10 @@ paths:
               properties:
                 backend:
                   $ref: "#/components/schemas/Backend"
+                sleep:
+                  $ref: "#/components/schemas/Sleep"
+                wake:
+                  $ref: "#/components/schemas/Wake"
             example:
               backend: srv3.minecraft.svc.cluster.local
       responses:
@@ -406,6 +410,10 @@ components:
           example: srv1.example.com
         backend:
           $ref: "#/components/schemas/Backend"
+        sleep:
+          $ref: "#/components/schemas/Sleep"
+        wake:
+          $ref: "#/components/schemas/Wake"
     Route:
       type: object
       required: [hostname, backend, status]
@@ -416,6 +424,10 @@ components:
           example: srv1.example.com
         backend:
           $ref: "#/components/schemas/Backend"
+        sleep:
+          $ref: "#/components/schemas/Sleep"
+        wake:
+          $ref: "#/components/schemas/Wake"
         source:
           $ref: "#/components/schemas/Source"
         status:
@@ -426,10 +438,44 @@ components:
       properties:
         backend:
           $ref: "#/components/schemas/Backend"
+        sleep:
+          $ref: "#/components/schemas/Sleep"
+        wake:
+          $ref: "#/components/schemas/Wake"
         source:
           $ref: "#/components/schemas/Source"
         status:
           $ref: "#/components/schemas/RouteStatus"
+    Sleep:
+      type: object
+      description: |
+        Sends route.idle webhook events when the route had no players for `after` (see docs/sleep.md).
+      required: [after]
+      properties:
+        after:
+          type: string
+          description: Duration without players, `1s` to `720h`.
+          example: 15m
+    Wake:
+      type: object
+      description: |
+        Holds players while the route's server is down and sends route.wake webhook events (see docs/sleep.md).
+        `{}` enables it with the defaults; responses show the defaults filled in.
+      properties:
+        hold:
+          type: string
+          description: How long a joining player waits for the server, at most `60s`.
+          default: 25s
+        motd:
+          type: string
+          description: Shown in the server list while the server is down; at most 256 characters.
+          default: Sleeping, join to wake it up
+        message:
+          type: string
+          description: |
+            Disconnect message when the server did not come up in time, and the server list text while it
+            starts; at most 256 characters.
+          default: The server is starting, join again in a moment
     Source:
       type: string
       description: |
@@ -439,7 +485,7 @@ components:
     RouteStatus:
       type: object
       description: Read-only; ignored in requests.
-      required: [applied, connections]
+      required: [applied, connections, players]
       properties:
         applied:
           type: boolean
@@ -448,6 +494,12 @@ components:
           type: [integer, "null"]
           description: Open connections through this route; `null` when HAProxy could not be asked.
           example: 3
+        players:
+          type: [integer, "null"]
+          description: |
+            Players online through this route (logins and transfers that reached the server); `null` when
+            HAProxy could not be asked.
+          example: 2
     RouteList:
       type: object
       required: [routes]
@@ -478,9 +530,9 @@ components:
           type: array
           description: |
             Events to send. `obsidian` format: connection.opened, connection.failed, connection.closed,
-            route.created, route.updated, route.deleted, default-route.set, default-route.deleted (default: the
-            three connection events). `mc-router` format: connect, disconnect, route-added, route-removed,
-            default-route-set, default-route-removed (default: connect, disconnect).
+            route.created, route.updated, route.deleted, default-route.set, default-route.deleted, route.idle,
+            route.wake (default: the three connection events). `mc-router` format: connect, disconnect,
+            route-added, route-removed, default-route-set, default-route-removed (default: connect, disconnect).
           items:
             type: string
         headers:
@@ -518,6 +570,7 @@ components:
                 - invalid_request
                 - invalid_hostname
                 - invalid_backend
+                - invalid_options
                 - duplicate_hostname
                 - hostname_mismatch
                 - invalid_webhook

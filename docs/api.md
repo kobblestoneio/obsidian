@@ -85,21 +85,30 @@ A route sends players who connect with a hostname to a backend:
 {
   "hostname": "srv1.example.com",
   "backend": "mc-srv1.minecraft.svc.cluster.local:25565",
+  "wake": {
+    "hold": "25s",
+    "motd": "Sleeping, join to wake it up",
+    "message": "The server is starting, join again in a moment"
+  },
   "source": "api",
-  "status": { "applied": true, "connections": 3 }
+  "status": { "applied": true, "connections": 3, "players": 2 }
 }
 ```
 
 - `hostname` is matched case-insensitively; a trailing dot is ignored.
 - `backend` is `host[:port]`: an IP address or a fully qualified DNS name. The port defaults to 25565.
+- `sleep` and `wake` are the route's options, described in [Sleep and wake](sleep.md). Both are optional;
+  responses show them with their defaults filled in.
 - `source` is read-only: the name of the [provider](providers.md) the route comes from, `api` for routes from
   the flags and the API.
 - `status` is read-only:
   - `applied` is `true` once HAProxy routes new connections to this backend. The response to a change
     usually still shows `false`: Obsidian answers before HAProxy has picked the change up, which takes
     milliseconds;
-  - `connections` is the number of players connected through the route right now. It is `null` if HAProxy
-    could not be asked.
+  - `connections` is the number of connections through the route right now, server list pings included. It
+    is `null` if HAProxy could not be asked;
+  - `players` is the number of players online through the route: logins and transfers that reached the
+    server. It is `null` if HAProxy could not be asked.
 
 ### List routes
 
@@ -123,7 +132,9 @@ Returns the route, or `404`.
 curl -X PUT localhost:8080/api/v1/routes/srv1.example.com -d '{"backend": "10.0.0.5:25565"}'
 ```
 
-Returns the route with `201` if it was created, or `200` if it replaced an existing one.
+Returns the route with `201` if it was created, or `200` if it replaced an existing one. The
+body can include `sleep` and `wake`; a route set without them has neither. Invalid options answer `400` with
+the code `invalid_options`.
 
 ### Remove a route
 
@@ -158,8 +169,8 @@ curl -X PUT localhost:8080/api/v1/default-route -d '{"backend": "10.0.0.7"}'  # 
 curl -X DELETE localhost:8080/api/v1/default-route                           # remove
 ```
 
-It has the same `source` and `status` as a route; `connections` counts all players who reached it, whatever
-hostname they used.
+It has the same `source` and `status` as a route, and takes `sleep` and `wake` the same way. `connections`
+and `players` count everyone who reached it, whatever hostname they used.
 
 ## Webhooks
 
@@ -208,6 +219,7 @@ Errors are JSON with a machine-readable code:
 | `invalid_request` | 400 | The body is not valid JSON, or a required field is missing |
 | `invalid_hostname` | 400 | The hostname is not a valid DNS name |
 | `invalid_backend` | 400 | The backend is not a valid `host[:port]` |
+| `invalid_options` | 400 | `sleep` or `wake` is invalid, for example a hold above 60s |
 | `duplicate_hostname` | 400 | A list contains the same hostname twice |
 | `hostname_mismatch` | 400 | The hostname in the body differs from the one in the path |
 | `invalid_webhook` | 400 | A webhook is invalid: id, URL, format, events, headers or timeout |

@@ -22,7 +22,7 @@ local CONNECTION_EVENTS = {
 local CLOSE_EVENTS = { ["disconnect"] = true, ["connection.closed"] = true }
 
 local webhooks = {}
-local want_connections, want_close = false, false
+local want_connections, want_close, want_player = false, false, false
 local queue = core.queue()
 local dropped = 0
 
@@ -39,7 +39,7 @@ local function stat(id)
 end
 
 function obsidian.want_player()
-    return want_connections
+    return want_player
 end
 
 -- Loading ---------------------------------------------------------------------------------------------------
@@ -64,14 +64,15 @@ local function load_config()
 end
 
 local function apply(list)
-    local connections, close = false, false
+    local connections, close, player = false, false, false
     for _, w in ipairs(list) do
         for event in pairs(w.events) do
             connections = connections or CONNECTION_EVENTS[event] == true
             close = close or CLOSE_EVENTS[event] == true
+            player = player or event == "route.wake"
         end
     end
-    webhooks, want_connections, want_close = list, connections, close
+    webhooks, want_connections, want_close, want_player = list, connections, close, connections or player
 end
 
 do
@@ -222,16 +223,22 @@ local OBSIDIAN_EVENT = {
     open = "connection.opened", fail = "connection.failed", close = "connection.closed",
     ["route created"] = "route.created", ["route updated"] = "route.updated", ["route deleted"] = "route.deleted",
     ["default-route set"] = "default-route.set", ["default-route deleted"] = "default-route.deleted",
+    ["route idle"] = "route.idle", wake = "route.wake",
 }
 
 local function obsidian_body(ev)
     local fields = { { "event", OBSIDIAN_EVENT[ev.name] }, { "time", ev.time } }
     if ev.kind == "route" or ev.kind == "default-route" then
+        -- route.idle can be about the default route too (ev.default).
+        local default = ev.kind == "default-route" or ev.default == true
         fields[#fields + 1] = { "route", object({
-            { "hostname", ev.kind == "route" and ev.host or nil },
-            { "default", ev.kind == "default-route" },
+            { "hostname", not default and ev.host or nil },
+            { "default", default },
             { "backend", ev.backend },
         }) }
+        if ev.idle_ms then
+            fields[#fields + 1] = { "idle_ms", ev.idle_ms }
+        end
         return object(fields)[RAW]
     end
     fields[#fields + 1] = { "connection", object({
@@ -288,7 +295,7 @@ end
 
 local function emit(ev)
     ev.name = ev.action and (ev.kind .. " " .. ev.action) or ev.kind
-    local connection = ev.kind == "open" or ev.kind == "fail" or ev.kind == "close"
+    local connection = ev.kind == "open" or ev.kind == "fail" or ev.kind == "close" or ev.kind == "wake"
     for _, w in ipairs(webhooks) do
         local name = EVENT_NAMES[w.format][ev.name]
         if name and w.events[name] and not (connection and w.logins_only and ev.player_name == nil) then
@@ -344,15 +351,33 @@ function Connection:new()
     return setmetatable({}, Connection)
 end
 
+-- connection_id is the id of a connection in its events; route.wake (sleep.lua) and the filter share it.
+local function connection_id(txn)
+    local id = txn:get_var("txn.mc_conn_id")
+    if id == nil then
+        id = txn.f:uuid(4)
+        txn:set_var("txn.mc_conn_id", id)
+    end
+    return id
+end
+
+-- Sends route.wake for a login that found its server down (called by sleep.lua).
+function obsidian.emit_wake(txn)
+    local ev = from_txn(txn, "wake")
+    ev.id = connection_id(txn)
+    emit(ev)
+end
+
 function Connection:event(txn, kind)
     local ev = from_txn(txn, kind)
-    self.conn_id = self.conn_id or txn.f:uuid(4)
+    self.conn_id = self.conn_id or connection_id(txn)
     ev.id = self.conn_id
     return ev
 end
 
 function Connection:start_analyze(txn, chn)
-    if not want_connections or not chn:is_resp() then
+    -- Connections answered by minecraft_sleeping (sleep.lua) never reach a server: no connection events.
+    if not want_connections or not chn:is_resp() or txn:get_var("txn.mc_sleep") ~= nil then
         return
     end
     -- The response channel starts once the backend connection is established.
@@ -366,7 +391,7 @@ function Connection:start_analyze(txn, chn)
 end
 
 function Connection:end_analyze(txn, chn)
-    if not want_connections then
+    if not want_connections or txn:get_var("txn.mc_sleep") ~= nil then
         return
     end
     if chn:is_resp() then
@@ -426,17 +451,21 @@ core.register_cli({ "obsidian", "webhooks", "stats" }, "obsidian webhooks stats 
     end)
 
 -- obsidian event route <created|updated|deleted> <hostname> <backend>
+-- obsidian event route idle <hostname|@default> <backend> <idle ms>
 -- obsidian event default-route <set|deleted> <backend>
 core.register_cli({ "obsidian", "event" }, "obsidian event <route|default-route> <action> ... : send a webhook event",
-    function(applet, _, _, kind, action, a, b)
+    function(applet, _, _, kind, action, a, b, c)
         local ev = { kind = kind, action = action, time = timestamp() }
         if kind == "route" and (action == "created" or action == "updated" or action == "deleted") and a and b then
             ev.host, ev.backend = a, b
+        elseif kind == "route" and action == "idle" and a and b and tonumber(c) then
+            ev.host, ev.backend, ev.idle_ms = a, b, math.tointeger(tonumber(c))
+            ev.default = a == "@default"
         elseif kind == "default-route" and (action == "set" or action == "deleted") and a then
             ev.backend = a
         else
             applet:send("error: usage: obsidian event route <created|updated|deleted> <hostname> <backend> | " ..
-                "default-route <set|deleted> <backend>\n")
+                "route idle <hostname|@default> <backend> <idle ms> | default-route <set|deleted> <backend>\n")
             return
         end
         emit(ev)

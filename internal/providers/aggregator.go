@@ -81,7 +81,7 @@ func (a *Aggregator) Update(provider string, s State) {
 // validate drops entries that would make the whole merged table invalid, so one bad entry (say, a Service with
 // a malformed annotation) does not block every other route.
 func (a *Aggregator) validate(provider string, s State) State {
-	out := State{Routes: make(map[string]string, len(s.Routes))}
+	out := State{Routes: make(map[string]string, len(s.Routes)), Options: map[string]routes.Options{}}
 	for host, backend := range s.Routes {
 		h, err := routes.NormalizeHost(host)
 		if err == nil {
@@ -96,12 +96,16 @@ func (a *Aggregator) validate(provider string, s State) State {
 			continue
 		}
 		out.Routes[h] = backend
+		if o, ok := s.Options[host]; ok && !o.IsZero() {
+			out.Options[h] = a.options(provider, h, o)
+		}
 	}
 	if s.Default != "" {
 		if _, err := routes.NormalizeBackend(s.Default); err != nil {
 			a.logger().Warn("ignoring invalid default route", "provider", provider, "backend", s.Default, "error", err)
 		} else {
 			out.Default = s.Default
+			out.DefaultOptions = a.options(provider, "default route", s.DefaultOptions)
 		}
 	}
 	for _, w := range s.Webhooks {
@@ -114,12 +118,25 @@ func (a *Aggregator) validate(provider string, s State) State {
 	return out
 }
 
+// options validates the options of one route. Invalid options are dropped but the route is kept: routing
+// players without sleep or wake beats not routing them.
+func (a *Aggregator) options(provider, route string, o routes.Options) routes.Options {
+	n, err := o.Normalize()
+	if err != nil {
+		a.logger().Warn("ignoring invalid route options", "provider", provider, "route", route, "error", err)
+		return routes.Options{}
+	}
+	return n
+}
+
 // apply merges the states by provider priority and writes the result. A hostname, the default route or a
 // webhook id claimed by several providers goes to the first of them in Order. Must be called with a.mu held.
 func (a *Aggregator) apply() {
 	merged := map[string]string{}
+	mergedOpts := map[string]routes.Options{}
 	sources := map[string]string{}
 	fallback, defSource := "", ""
+	var defOpts routes.Options
 	var hooks []webhooks.Webhook
 	hookSrc := map[string]string{}
 
@@ -128,11 +145,15 @@ func (a *Aggregator) apply() {
 		for host, backend := range s.Routes {
 			h, _ := routes.NormalizeHost(host)
 			if _, taken := merged[h]; !taken {
+				// A route's options belong to it: they come from the provider that wins the hostname.
 				merged[h], sources[h] = backend, p
+				if o, ok := s.Options[h]; ok {
+					mergedOpts[h] = o
+				}
 			}
 		}
 		if fallback == "" && s.Default != "" {
-			fallback, defSource = s.Default, p
+			fallback, defSource, defOpts = s.Default, p, s.DefaultOptions
 		}
 		for _, w := range s.Webhooks {
 			if _, taken := hookSrc[w.ID]; !taken {
@@ -142,11 +163,11 @@ func (a *Aggregator) apply() {
 	}
 
 	// Entries were validated in Update, so these only fail on bugs.
-	if err := a.Table.ReplaceAll(merged); err != nil {
+	if err := a.Table.ReplaceRoutes(merged, mergedOpts); err != nil {
 		a.logger().Error("applying merged routes failed", "error", err)
 		return
 	}
-	if err := a.Table.SetDefault(fallback); err != nil {
+	if err := a.Table.SetDefaultRoute(fallback, defOpts); err != nil {
 		a.logger().Error("applying merged default route failed", "error", err)
 	}
 	if a.Webhooks != nil {

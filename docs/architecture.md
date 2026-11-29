@@ -104,10 +104,47 @@ Webhooks are sent by HAProxy, not by the Go program
   webhook wants connection events.
 - Route changes happen in the Go program, which passes them to Lua with a command on the runtime socket
   (`obsidian event ...`).
+- `route.idle` comes from the Go program too (see [Sleep and wake](#sleep-and-wake)); `route.wake` from
+  `sleep.lua`.
 - Events go into a queue. Background tasks take them out and send them with HAProxy's HTTP client, so a
   connection never waits for a receiver.
 - The Go program writes the webhook configuration to a file in `--run-dir` and asks Lua to read it again
   (`obsidian webhooks reload`) when webhooks change.
+
+## Sleep and wake
+
+The route options `sleep` and `wake` ([Sleep and wake](sleep.md)) are split between the two parts like
+everything else: the Go program decides when a route is idle, and HAProxy handles the players.
+
+**Sleep.** A second stick table, `players`, counts the logins and transfers that go on to their server
+(`track-sc2` in the backend, keyed by route like the frontend's table). Every 5 seconds the Go program reads it
+(`show table players`) and keeps a timer per route with the `sleep` option. The timer starts once the backend
+answers a server list ping from the Go program, and starts over after each `route.idle`, which goes to Lua as
+`obsidian event route idle ...` like route changes.
+
+**Wake.** The routes with the `wake` option are a Lua table in `--run-dir`, written by the Go program and read
+again with `obsidian wake reload` ([`internal/haproxy/sleep.lua`](../internal/haproxy/sleep.lua)):
+
+1. In the frontend, `minecraft_wake_check` marks connections of such routes. They go on to the backend even
+   when their backend name did not resolve, because a stopped server may have no address.
+2. In the backend, `minecraft_wake` runs for marked connections without a player online through the route
+   (`table_conn_cur(players)`). It checks the server with a server list ping over `core.tcp()`. If the server
+   answers, the connection goes on as usual.
+3. Otherwise it sets `txn.mc_sleep` for pings, or queues `route.wake` and waits for logins. It sleeps and
+   checks the server again every second, and while it waits, the client's data stays in the buffer
+   untouched. When the server answers in time, the connection goes on and reaches it as if it had never
+   waited.
+4. `use-service lua.minecraft_sleeping` answers connections with `txn.mc_sleep` in place of the server: a
+   status response and pong for pings, with the version the last successful probe read from the server, and a
+   Login Disconnect for logins. This is the only Lua code that reads
+   the client's packets, because these connections never reach a server.
+
+The wait happens in the backend because `tcp-request inspect-delay` limits how long `tcp-request content`
+actions may yield, and the frontend's delay is the handshake timeout. The backend has its own delay, long
+enough for the longest hold. HAProxy's client timeout (`--idle-timeout`) runs during the wait as well and can't
+be changed in `tcp-request` rules, so holds are capped just below it. Connections through `core.tcp()` are
+retried three times by HAProxy, with a turnaround of the connect timeout, so the probe uses a connect timeout
+of 250 ms: a stopped server costs about a second per check.
 
 ## Processes and resources
 

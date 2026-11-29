@@ -37,7 +37,7 @@ config that leaves it out.
 | `--connection-rate-limit` | `0` (unlimited) | Maximum new connections per second |
 | `--backend-dial-timeout` | `5s` | Time allowed for connecting to a backend |
 | `--handshake-timeout` | `5s` | Time a client has to send its handshake |
-| `--idle-timeout` | `2m` | Close connections without any traffic for this long |
+| `--idle-timeout` | `2m` | Close connections without any traffic for this long. Players waiting for a [waking](sleep.md) server count as idle too |
 
 Allow and deny lists apply to the player's real address, also when it arrives in a PROXY header.
 

@@ -72,6 +72,8 @@ The hostname in the URL must be fully qualified, like backend names (see [DNS](c
 | `connection.closed` | A connection that reached its server ended |
 | `route.created`, `route.updated`, `route.deleted` | A route was added, changed or removed |
 | `default-route.set`, `default-route.deleted` | The default route was set or removed |
+| `route.idle` | A route with the `sleep` option had no players for a while; see [Sleep and wake](sleep.md) |
+| `route.wake` | A player joined a route with the `wake` option while its server was down; see [Sleep and wake](sleep.md) |
 
 Without `events`, a webhook receives the three connection events.
 
@@ -127,6 +129,9 @@ A route event:
 ```
 
 For `route.deleted` and `default-route.deleted`, `backend` is the backend the route had.
+
+`route.idle` and `route.wake` are described with their payloads in [Sleep and wake](sleep.md). They exist only in
+the `obsidian` format.
 
 ## mc-router format
 
