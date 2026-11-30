@@ -114,7 +114,13 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 	if err := hookSync.writeConfig(); err != nil {
 		return err
 	}
-	wakeSync := &sleep.WakeSync{Table: table, Path: files.WakeConf(), Runtime: runtime, MaxHold: cfg.IdleTimeout - time.Second, Log: log.With("component", "wake")}
+	wakeSync := &sleep.WakeSync{
+		Table: table, Path: files.WakeConf(), Runtime: runtime,
+		Defaults: sleep.WakeDefaults{
+			OfflineMOTD: cfg.OfflineMOTD,
+			MaxHold:     cfg.IdleTimeout - time.Second,
+		},
+		Log: log.With("component", "wake")}
 	if err := wakeSync.WriteConfig(); err != nil {
 		return err
 	}

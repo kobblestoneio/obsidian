@@ -8,17 +8,21 @@ import (
 )
 
 func TestOptionsNormalize(t *testing.T) {
-	o, err := Options{Wake: &Wake{MOTD: "  Zzz  "}}.Normalize()
+	o, err := Options{Wake: &Wake{}, OfflineMOTD: "  Zzz  "}.Normalize()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if o.Wake.Hold != Duration(DefaultHold) || o.Wake.MOTD != "Zzz" || o.Wake.Message != DefaultMessage {
-		t.Errorf("wake defaults = %+v", *o.Wake)
+	if o.Wake.Hold != Duration(DefaultHold) || o.OfflineMOTD != "Zzz" || o.Wake.Message != "" {
+		t.Errorf("normalized = %+v %+v", o, *o.Wake)
+	}
+	// An offline MOTD alone is an option too, without wake.
+	if (Options{OfflineMOTD: "Down"}).IsZero() {
+		t.Error("offline MOTD alone counts as no options")
 	}
 	for name, bad := range map[string]Options{
 		"no after":   {Sleep: &Sleep{}},
 		"long hold":  {Wake: &Wake{Hold: Duration(2 * MaxHold)}},
-		"long motd":  {Wake: &Wake{MOTD: strings.Repeat("x", 300)}},
+		"long motd":  {OfflineMOTD: strings.Repeat("x", 300)},
 		"bad utf-8":  {Wake: &Wake{Message: "\xff"}},
 		"neg hold":   {Wake: &Wake{Hold: Duration(-time.Second)}},
 		"tiny after": {Sleep: &Sleep{After: Duration(time.Millisecond)}},

@@ -13,10 +13,10 @@ Windows: unit tests run anywhere, end-to-end tests need Linux (`docker build --t
 - `internal/haproxy`: `minecraft.lua` (handshake and Login Start parser, embedded), `webhooks.lua` (webhooks:
   a filter for connection events, `obsidian event` / `obsidian webhooks reload` runtime commands, a queue and
   sender tasks using `core.httpclient`; its config is the Lua table `internal/webhooks.RenderLua` writes),
-  `sleep.lua` (the `wake` option: `minecraft_wake_check` in the frontend, `minecraft_wake` in the backend
-  probes the server with a status ping over `core.tcp()` and holds logins, the `minecraft_sleeping` service
-  answers in place of a server that is down, `obsidian wake reload`; its config is the Lua table
-  `internal/sleep.RenderWakeLua` writes), `haproxy.cfg.tmpl` (embedded), runtime API
+  `sleep.lua` (the `wake` and `offline_motd` options: `minecraft_wake_check` in the frontend,
+  `minecraft_wake` in the backend probes the server with a status ping over `core.tcp()` and holds logins,
+  the `minecraft_sleeping` service answers in place of a server that is down, `obsidian wake reload`; its
+  config is the Lua table `internal/sleep.RenderWakeLua` writes), `haproxy.cfg.tmpl` (embedded), runtime API
   client (`UpdateMap` = changed entries only, `ReplaceMap` = atomic prepare/add/commit, both via
   `ExecBatch`: `;`-joined commands), process supervision.
 - `internal/router`: encodes backends as `ip/<addr>/<port>` or `dns/<name>/<port>` and sends HAProxy the
@@ -34,11 +34,12 @@ Windows: unit tests run anywhere, end-to-end tests need Linux (`docker build --t
   `kobblestone.go`. The kobblestone provider selects Routes by `spec.parentRef.name` and routes
   `status.hostname` to `status.backend` (what the operator accepted and resolved); it must not read `Router`s,
   which only the operator manages.
-- `internal/sleep`: the Go side of the route options `sleep` and `wake` (docs/sleep.md). `Watcher` reads the
-  `players` stick table (logins and transfers that reached their server, `track-sc2` in the backend) and sends
-  `route.idle` through `obsidian event route idle`; its timer starts only once the backend answers `Ping`.
-  `WakeSync` writes the wake config for `sleep.lua`, with holds capped below `--idle-timeout` (HAProxy's client
-  timeout runs while a login waits, and `tcp-request` rules can't change it).
+- `internal/sleep`: the Go side of the route options `sleep`, `wake` and `offline_motd` (docs/sleep.md).
+  `Watcher` reads the `players` stick table (logins and transfers that reached their server, `track-sc2` in the
+  backend) and sends `route.idle` through `obsidian event route idle`; its timer starts only once the backend
+  answers `Ping`. `WakeSync` writes the config for `sleep.lua`: routes with `wake`, and routes with an offline
+  MOTD (their own or `--offline-motd`), with holds capped below `--idle-timeout` (HAProxy's client timeout runs
+  while a login waits, and `tcp-request` rules can't change it).
 - `internal/routes`: route table (`table.go`; each route has optional `Options`, `options.go`) and host/backend
   validation. Hostnames are restricted to DNS characters, which
   is what keeps them safe inside runtime API commands; keep it that way.

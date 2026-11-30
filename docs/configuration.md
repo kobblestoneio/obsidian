@@ -77,6 +77,14 @@ See [Webhooks](webhooks.md).
 | `--webhook-timeout` | `30s` | Timeout per request |
 | `--webhook-events` | `connect,disconnect` | Events, comma-separated: `connect`, `disconnect`, `route-added`, `route-removed`, `default-route-set`, `default-route-removed` |
 
+## Sleep, wake and offline MOTD
+
+See [Sleep and wake](sleep.md).
+
+| Flag | Default | Description |
+|---|---|---|
+| `--offline-motd` | | Server list text while a route's server is not up (down or starting), for every route that sets none; see [Offline MOTD](sleep.md#offline-motd). Without it, only routes with the `wake` option show one |
+
 ## Metrics, shutdown and internals
 
 | Flag | Default | Description |

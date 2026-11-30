@@ -342,3 +342,57 @@ func TestWakeStatusRepeatsServerVersion(t *testing.T) {
 		t.Errorf("server down: version %q %d, want the server's", name, protocol)
 	}
 }
+
+// TestOfflineMOTD: while a route's server is not up (down, or starting after a wake), the server list shows the
+// route's offline MOTD, else the instance's, with or without the wake option. Logins to routes without the wake
+// option are routed as usual.
+func TestOfflineMOTD(t *testing.T) {
+	up := startServer(t, "srv4")
+	r := startRouter(t, &config.Config{IdleTimeout: 30 * time.Second, OfflineMOTD: "Everything is asleep"})
+	r.put(t, "/api/v1/routes/srv1.example.com", `{"backend": "`+closedPort(t)+`", "wake": {"hold": "1s"}, "offline_motd": "srv1 is down"}`)
+	r.put(t, "/api/v1/routes/srv2.example.com", `{"backend": "`+closedPort(t)+`", "offline_motd": "srv2: maintenance"}`)
+	r.put(t, "/api/v1/routes/srv3.example.com", `{"backend": "`+closedPort(t)+`"}`)
+	r.put(t, "/api/v1/routes/srv4.example.com", `{"backend": "`+up+`"}`)
+	time.Sleep(500 * time.Millisecond)
+
+	motd := func(host string) string {
+		t.Helper()
+		c, err := net.Dial("tcp", r.addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		_ = c.SetDeadline(time.Now().Add(10 * time.Second))
+		if _, err := c.Write(append(handshakeVersion(host, 769, 1), 1, 0)); err != nil {
+			t.Fatal(err)
+		}
+		_, payload := readPacket(t, bufio.NewReader(c))
+		var s struct{ Description struct{ Text string } }
+		if err := json.Unmarshal([]byte(mcString(t, payload)), &s); err != nil {
+			t.Fatalf("status %q: %v", mcString(t, payload), err)
+		}
+		return s.Description.Text
+	}
+	for host, want := range map[string]string{
+		"srv1.example.com": "srv1 is down",         // wake, own text
+		"srv2.example.com": "srv2: maintenance",    // no wake, own text
+		"srv3.example.com": "Everything is asleep", // no options: --offline-motd
+	} {
+		if got := motd(host); got != want {
+			t.Errorf("%s: offline MOTD = %q, want %q", host, got, want)
+		}
+	}
+	// A server that is up answers its pings itself.
+	if reply := r.connect(t, append(handshakeVersion("srv4.example.com", 769, 1), 1, 0)); !strings.HasPrefix(reply, "srv4|") {
+		t.Errorf("srv4 (up) answered %q", reply)
+	}
+	// Without the wake option, a login is not held or answered by Obsidian: the connection just fails, as before.
+	if reply := r.connect(t, append(handshakeVersion("srv2.example.com", 769, 2), loginStart("Steve", 769)...)); reply != "" {
+		t.Errorf("login to srv2 got %q", reply)
+	}
+	// After a wake the server is starting, which the list shows the same way.
+	r.connect(t, append(handshakeVersion("srv1.example.com", 769, 2), loginStart("Steve", 769)...))
+	if got := motd("srv1.example.com"); got != "srv1 is down" {
+		t.Errorf("offline MOTD after a wake = %q", got)
+	}
+}

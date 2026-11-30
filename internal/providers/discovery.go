@@ -77,8 +77,8 @@ func selectFor(instance string, d Discovered) (sel selection, ok bool, err error
 //	<instance>.obsidian.kobblestone.io/sleep-after:  "10m"
 //	<instance>.obsidian.kobblestone.io/wake:         "true"
 //	<instance>.obsidian.kobblestone.io/wake-hold:    "25s"
-//	<instance>.obsidian.kobblestone.io/wake-motd:    "Sleeping, join to wake it up"
-//	<instance>.obsidian.kobblestone.io/wake-message: "Starting, join again in a moment"
+//	<instance>.obsidian.kobblestone.io/wake-message: "The server is starting, join again in a moment"
+//	<instance>.obsidian.kobblestone.io/offline-motd: "Down for maintenance"
 //
 // Any wake-* key enables wake.
 func optionsFor(instance string, keys map[string]string) (routes.Options, error) {
@@ -112,14 +112,14 @@ func optionsFor(instance string, keys map[string]string) (routes.Options, error)
 		}
 		w.Hold, enabled = routes.Duration(d), true
 	}
-	if v, ok := get(KeyWakeMOTD); ok && v != "" {
-		w.MOTD, enabled = v, true
-	}
 	if v, ok := get(KeyWakeMessage); ok && v != "" {
 		w.Message, enabled = v, true
 	}
 	if enabled {
 		o.Wake = &w
+	}
+	if v, ok := get(KeyOfflineMOTD); ok {
+		o.OfflineMOTD = v
 	}
 	return o.Normalize()
 }

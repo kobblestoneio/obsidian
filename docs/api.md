@@ -85,11 +85,8 @@ A route sends players who connect with a hostname to a backend:
 {
   "hostname": "srv1.example.com",
   "backend": "mc-srv1.minecraft.svc.cluster.local:25565",
-  "wake": {
-    "hold": "25s",
-    "motd": "Sleeping, join to wake it up",
-    "message": "The server is starting, join again in a moment"
-  },
+  "wake": { "hold": "25s" },
+  "offline_motd": "srv1 is asleep, join to wake it",
   "source": "api",
   "status": { "applied": true, "connections": 3, "players": 2 }
 }
@@ -97,8 +94,8 @@ A route sends players who connect with a hostname to a backend:
 
 - `hostname` is matched case-insensitively; a trailing dot is ignored.
 - `backend` is `host[:port]`: an IP address or a fully qualified DNS name. The port defaults to 25565.
-- `sleep` and `wake` are the route's options, described in [Sleep and wake](sleep.md). Both are optional;
-  responses show them with their defaults filled in.
+- `sleep`, `wake` and `offline_motd` are the route's options, described in [Sleep and wake](sleep.md). All are
+  optional. Responses fill in `wake.hold`, and show only the texts the route sets itself.
 - `source` is read-only: the name of the [provider](providers.md) the route comes from, `api` for routes from
   the flags and the API.
 - `status` is read-only:

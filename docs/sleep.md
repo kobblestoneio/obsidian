@@ -33,7 +33,7 @@ with the backend.
 ```json
 {
   "routes": {
-    "srv1.example.com": {"backend": "10.0.0.5:25565", "wake": {"hold": "25s"}},
+    "srv1.example.com": {"backend": "10.0.0.5:25565", "wake": {}, "offline_motd": "srv1 is asleep"},
     "srv2.example.com": {"backend": "10.0.0.6:25565", "sleep": {"after": "15m"}, "wake": {}}
   },
   "default": {"backend": "localhost:25566", "sleep": {"after": "10m"}},
@@ -47,11 +47,14 @@ with the backend.
 |---|---|---|
 | `sleep.after` | (required) | Time without players before `route.idle` is sent; 1s to 720h |
 | `wake.hold` | `25s` | How long a joining player waits for the server; at most 60s |
-| `wake.motd` | `Sleeping, join to wake it up` | Shown in the server list while the server is down |
-| `wake.message` | `The server is starting, join again in a moment` | Disconnect message when the server did not come up in time, and the server list text while it starts |
+| `wake.message` | `The server is starting, join again in a moment` | Disconnect message when the server did not come up in time |
+| `offline_motd` | `--offline-motd` | Shown in the server list while the server is not up; see [Offline MOTD](#offline-motd) |
 
-`"wake": {}` enables wake with its defaults. The webhooks only receive these events when they list them in
-`events`; the default events are the connection events.
+`"wake": {}` enables wake with its defaults. The texts are plain text of at most 256 characters, emoji included.
+The REST API shows only the texts a route sets itself.
+
+The webhooks only receive these events when they list them in `events`; the default events are the connection
+events.
 
 ## Sleep
 
@@ -86,8 +89,8 @@ When players are online, the server is up and nothing is checked.
 
 When the server doesn't answer:
 
-- **Server list pings** are answered by Obsidian with `wake.motd`, or with `wake.message` for a few minutes
-  after a wake. The player count is 0/0. The version is the one the server reported when Obsidian last saw it
+- **Server list pings** are answered by Obsidian with the offline MOTD, while the server is down and while
+  it starts. The player count is 0/0. The version is the one the server reported when Obsidian last saw it
   up, so clients and bots that detect the server's version from the server list can still join. Before
   Obsidian has seen the server up, it repeats the client's own version.
 - **Players joining** cause a `route.wake` event and wait. Obsidian checks the server every second, and once
@@ -128,6 +131,31 @@ When the server doesn't answer:
   with `wake.message` right away.
 - Pre-1.7 server list pings carry no hostname and are routed as usual.
 - With `--use-proxy-protocol`, the checks send a PROXY header with the `LOCAL` command.
+
+## Offline MOTD
+
+The offline MOTD is what the server list shows while a route's server is not up, whether it is stopped,
+crashed, or still starting. It works with or without the `wake` option:
+
+```json
+{
+  "routes": {
+    "srv2.example.com": {"backend": "10.0.0.6:25565", "offline_motd": "srv2: back after maintenance"}
+  }
+}
+```
+
+A route's own `offline_motd` comes first, then `--offline-motd` for every route. Without either, only routes
+with the `wake` option show one (`Sleeping, join to wake it up`), and other routes pass server list pings on to
+their server as before.
+
+For a route with an offline MOTD but without `wake`, server list pings work as described under
+[Wake](#wake): Obsidian checks the server when no player is online, and answers the ping itself when the
+server doesn't answer, with the server's last known version and 0/0 players. Players joining are routed as
+usual: they are not held, no `route.wake` is sent, and their connection fails while the server is down.
+
+Setting `--offline-motd` makes Obsidian check the server for server list pings of every route, which costs one
+extra connection to the server per route and 5 seconds while server lists are open and nobody plays.
 
 ## Writing a receiver
 

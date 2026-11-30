@@ -19,13 +19,13 @@ const (
 	DefaultHold = 25 * time.Second
 	// MaxHold bounds Wake.Hold. HAProxy's inspect-delay is sized for it, so it cannot change at runtime.
 	MaxHold = 60 * time.Second
-	// DefaultMOTD is shown in the server list while the server is down.
-	DefaultMOTD = "Sleeping, join to wake it up"
-	// DefaultMessage disconnects players whose server did not start within the hold time, and is shown in
-	// the server list while the server starts.
+	// DefaultOfflineMOTD is shown in the server list while the server of a route with the wake option is not up,
+	// when neither the route nor --offline-motd sets a text. Routes without the wake option show none by default.
+	DefaultOfflineMOTD = "Sleeping, join to wake it up"
+	// DefaultMessage disconnects players whose server did not start within the hold time.
 	DefaultMessage = "The server is starting, join again in a moment"
-	// maxText bounds MOTD and Message, in characters.
-	maxText = 256
+	// MaxText bounds the texts, in characters.
+	MaxText = 256
 )
 
 // Options are optional settings of a route (or the default route).
@@ -34,6 +34,10 @@ type Options struct {
 	Sleep *Sleep `json:"sleep,omitempty"`
 	// Wake holds players while the route's server is down and sends route.wake webhook events.
 	Wake *Wake `json:"wake,omitempty"`
+	// OfflineMOTD is shown in the server list while the route's server is not up: down, or still starting after a
+	// wake. Empty means --offline-motd; without that, routes with the wake option show DefaultOfflineMOTD and
+	// others pass server list pings on as usual.
+	OfflineMOTD string `json:"offline_motd,omitempty"`
 }
 
 // Sleep configures idle detection: Obsidian counts the players connected through the route.
@@ -46,18 +50,24 @@ type Sleep struct {
 type Wake struct {
 	// Hold is how long a login waits for the server to come up; 0 means DefaultHold.
 	Hold Duration `json:"hold,omitempty"`
-	// MOTD is shown in the server list while the server is down; empty means DefaultMOTD.
-	MOTD string `json:"motd,omitempty"`
 	// Message disconnects players when the server did not come up in time; empty means DefaultMessage.
 	Message string `json:"message,omitempty"`
 }
 
+// ValidateText checks a text shown to players: valid UTF-8 of at most MaxText characters.
+func ValidateText(name, s string) error {
+	if !utf8.ValidString(s) || utf8.RuneCountInString(s) > MaxText {
+		return fmt.Errorf("%w: %s must be valid UTF-8 of at most %d characters", ErrInvalidOptions, name, MaxText)
+	}
+	return nil
+}
+
 // IsZero reports whether no option is set.
-func (o Options) IsZero() bool { return o.Sleep == nil && o.Wake == nil }
+func (o Options) IsZero() bool { return o.Sleep == nil && o.Wake == nil && o.OfflineMOTD == "" }
 
 // Equal reports whether two options are the same (after Normalize).
 func (o Options) Equal(p Options) bool {
-	if (o.Sleep == nil) != (p.Sleep == nil) || (o.Wake == nil) != (p.Wake == nil) {
+	if (o.Sleep == nil) != (p.Sleep == nil) || (o.Wake == nil) != (p.Wake == nil) || o.OfflineMOTD != p.OfflineMOTD {
 		return false
 	}
 	if o.Sleep != nil && *o.Sleep != *p.Sleep {
@@ -94,17 +104,14 @@ func (o Options) Normalize() (Options, error) {
 		if d := time.Duration(w.Hold); d < 0 || d > MaxHold {
 			return Options{}, fmt.Errorf("%w: wake.hold must be between 0s and %s", ErrInvalidOptions, MaxHold)
 		}
-		if w.MOTD = strings.TrimSpace(w.MOTD); w.MOTD == "" {
-			w.MOTD = DefaultMOTD
+		w.Message = strings.TrimSpace(w.Message)
+		if err := ValidateText("wake.message", w.Message); err != nil {
+			return Options{}, err
 		}
-		if w.Message = strings.TrimSpace(w.Message); w.Message == "" {
-			w.Message = DefaultMessage
-		}
-		for name, s := range map[string]string{"wake.motd": w.MOTD, "wake.message": w.Message} {
-			if !utf8.ValidString(s) || utf8.RuneCountInString(s) > maxText {
-				return Options{}, fmt.Errorf("%w: %s must be valid UTF-8 of at most %d characters", ErrInvalidOptions, name, maxText)
-			}
-		}
+	}
+	o.OfflineMOTD = strings.TrimSpace(o.OfflineMOTD)
+	if err := ValidateText("offline_motd", o.OfflineMOTD); err != nil {
+		return Options{}, err
 	}
 	return o, nil
 }

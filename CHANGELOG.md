@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.3.0-alpha2
+
+A second pre-release of sleep and wake. Image: `ghcr.io/kobblestoneio/obsidian:0.3.0-alpha2` (amd64 and arm64).
+It is not tagged `latest`.
+
+- **Offline MOTD, per route and for the whole instance, with or without wake:** the route option
+  `offline_motd` is shown in the server list while the route's server is not up (down, or still starting after
+  a wake). Routes without their own use the new flag `--offline-motd`; without either, only routes with the
+  `wake` option show one. Logins to routes without `wake` are routed as before. The key of the `kubernetes`
+  and `docker` providers is `offline-motd`.
+- Breaking for v0.3.0-alpha1 configurations: `wake.motd` and the key `wake-motd` are gone (use `offline_motd`
+  and `offline-motd`), and `wake.message` is only the disconnect message, no longer the server list text after
+  a wake. The REST API no longer fills in the texts a route leaves out.
+
 ## v0.3.0-alpha1
 
 A pre-release to try sleep and wake. Image: `ghcr.io/kobblestoneio/obsidian:0.3.0-alpha1` (amd64 and arm64). It is

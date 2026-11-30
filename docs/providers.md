@@ -167,7 +167,8 @@ All keys start with `<instance>.obsidian.kobblestone.io/`:
 | `default` | `"true"` makes the Service the default route |
 | `sleep-after` | The routes' `sleep.after` option, a duration such as `"10m"` |
 | `wake` | `"true"` enables the `wake` option with its defaults |
-| `wake-hold`, `wake-motd`, `wake-message` | The `wake` option's settings; each of them enables `wake` |
+| `wake-hold`, `wake-message` | The `wake` option's settings; each of them enables `wake` |
+| `offline-motd` | The routes' `offline_motd`, the server list text while the server is not up ([Offline MOTD](sleep.md#offline-motd)) |
 
 Without `port`, Obsidian uses the port named `minecraft`, else the Service's only port. A Service with several
 ports and none named `minecraft` needs the annotation, so players are never sent to a port such as RCON by

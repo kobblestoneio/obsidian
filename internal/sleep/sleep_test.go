@@ -117,23 +117,41 @@ func TestWatcherIgnoresUnknownCountsAndOtherRoutes(t *testing.T) {
 
 func TestRenderWakeLua(t *testing.T) {
 	table := routes.NewTable()
-	_ = table.SetRoute("srv1.example.com", "10.0.0.5", routes.Options{Wake: &routes.Wake{MOTD: `Zzz "quoted" \ ⛏`}})
+	_ = table.SetRoute("srv1.example.com", "10.0.0.5", routes.Options{Wake: &routes.Wake{Message: "Back soon"}, OfflineMOTD: `Zzz "quoted" \ ⛏`})
 	_ = table.SetRoute("srv2.example.com", "10.0.0.6", routes.Options{Wake: &routes.Wake{Hold: routes.Duration(50 * time.Second)}})
-	_ = table.SetRoute("srv3.example.com", "10.0.0.7", sleepAfter(time.Minute))
-	_ = table.SetDefaultRoute("10.0.0.8", routes.Options{Wake: &routes.Wake{}})
-	got := string(RenderWakeLua(table, 30*time.Second))
-	for _, want := range []string{
-		`["@default"] = { hold = 25000, motd = "Sleeping, join to wake it up", message = "The server is starting, join again in a moment" },`,
-		`["srv1.example.com"] = { hold = 25000, motd = "Zzz \"quoted\" \\ \226\155\143",`,
-		`["srv2.example.com"] = { hold = 30000,`, // capped
-	} {
-		if !strings.Contains(got, want) {
-			t.Errorf("missing %s in\n%s", want, got)
+	_ = table.SetRoute("srv3.example.com", "10.0.0.7", routes.Options{OfflineMOTD: "Maintenance"})
+	_ = table.SetRoute("srv4.example.com", "10.0.0.8", sleepAfter(time.Minute))
+	_ = table.SetDefaultRoute("10.0.0.9", routes.Options{Wake: &routes.Wake{}})
+
+	check := func(got string, want, absent []string) {
+		t.Helper()
+		for _, w := range want {
+			if !strings.Contains(got, w) {
+				t.Errorf("missing %s in\n%s", w, got)
+			}
+		}
+		for _, a := range absent {
+			if strings.Contains(got, a) {
+				t.Errorf("unexpected %s in\n%s", a, got)
+			}
 		}
 	}
-	if strings.Contains(got, "srv3") {
-		t.Errorf("route without wake rendered:\n%s", got)
-	}
+
+	// Without --offline-motd: wake routes fall back to the built-in text, plain routes are left out.
+	check(string(RenderWakeLua(table, WakeDefaults{MaxHold: 30 * time.Second})), []string{
+		`["@default"] = { wake = true, hold = 25000, offline_motd = "Sleeping, join to wake it up", message = "The server is starting, join again in a moment" },`,
+		`["srv1.example.com"] = { wake = true, hold = 25000, offline_motd = "Zzz \"quoted\" \\ \226\155\143", message = "Back soon" },`,
+		`["srv2.example.com"] = { wake = true, hold = 30000,`, // capped
+		`["srv3.example.com"] = { wake = false, offline_motd = "Maintenance" },`,
+	}, []string{"srv4"})
+
+	// With it: every route without its own text uses it, plain routes included.
+	check(string(RenderWakeLua(table, WakeDefaults{OfflineMOTD: "Down for now"})), []string{
+		`["@default"] = { wake = true, hold = 25000, offline_motd = "Down for now",`,
+		`["srv1.example.com"] = { wake = true, hold = 25000, offline_motd = "Zzz`,
+		`["srv3.example.com"] = { wake = false, offline_motd = "Maintenance" },`,
+		`["srv4.example.com"] = { wake = false, offline_motd = "Down for now" },`,
+	}, nil)
 }
 
 func TestPing(t *testing.T) {

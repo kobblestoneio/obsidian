@@ -199,6 +199,8 @@ paths:
                   $ref: "#/components/schemas/Sleep"
                 wake:
                   $ref: "#/components/schemas/Wake"
+                offline_motd:
+                  $ref: "#/components/schemas/OfflineMOTD"
             example:
               backend: srv3.minecraft.svc.cluster.local
       responses:
@@ -414,6 +416,8 @@ components:
           $ref: "#/components/schemas/Sleep"
         wake:
           $ref: "#/components/schemas/Wake"
+        offline_motd:
+          $ref: "#/components/schemas/OfflineMOTD"
     Route:
       type: object
       required: [hostname, backend, status]
@@ -428,6 +432,8 @@ components:
           $ref: "#/components/schemas/Sleep"
         wake:
           $ref: "#/components/schemas/Wake"
+        offline_motd:
+          $ref: "#/components/schemas/OfflineMOTD"
         source:
           $ref: "#/components/schemas/Source"
         status:
@@ -442,6 +448,8 @@ components:
           $ref: "#/components/schemas/Sleep"
         wake:
           $ref: "#/components/schemas/Wake"
+        offline_motd:
+          $ref: "#/components/schemas/OfflineMOTD"
         source:
           $ref: "#/components/schemas/Source"
         status:
@@ -460,22 +468,23 @@ components:
       type: object
       description: |
         Holds players while the route's server is down and sends route.wake webhook events (see docs/sleep.md).
-        `{}` enables it with the defaults; responses show the defaults filled in.
+        `{}` enables it with the defaults. Responses fill in `hold`; a `message` the route leaves out is not shown.
       properties:
         hold:
           type: string
           description: How long a joining player waits for the server, at most `60s`.
           default: 25s
-        motd:
-          type: string
-          description: Shown in the server list while the server is down; at most 256 characters.
-          default: Sleeping, join to wake it up
         message:
           type: string
-          description: |
-            Disconnect message when the server did not come up in time, and the server list text while it
-            starts; at most 256 characters.
+          description: Disconnect message when the server did not come up in time; at most 256 characters.
           default: The server is starting, join again in a moment
+    OfflineMOTD:
+      type: string
+      description: |
+        Shown in the server list while the route's server is not up: down, or still starting after a wake; at
+        most 256 characters. Without it, `--offline-motd` applies; without that, routes with `wake` show
+        `Sleeping, join to wake it up` and others pass server list pings on to their server (see docs/sleep.md).
+      example: srv2 is down for maintenance
     Source:
       type: string
       description: |

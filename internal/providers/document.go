@@ -28,7 +28,8 @@ type Document struct {
 	Webhooks []webhooks.Webhook    `json:"webhooks"`
 }
 
-// RouteValue is a route in a document: "host:port", or {"backend": "host:port", "sleep": ..., "wake": ...}.
+// RouteValue is a route in a document: "host:port", or {"backend": "host:port", "sleep": ..., "wake": ...,
+// "offline_motd": ...}.
 type RouteValue struct {
 	Backend string `json:"backend"`
 	routes.Options
@@ -44,13 +45,14 @@ func (v *RouteValue) UnmarshalJSON(b []byte) error {
 		Backend string        `json:"backend"`
 		Sleep   *routes.Sleep `json:"sleep"`
 		Wake    *routes.Wake  `json:"wake"`
+		Offline string        `json:"offline_motd"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&obj); err != nil {
-		return fmt.Errorf("a route is a backend string or an object with backend, sleep and wake: %w", err)
+		return fmt.Errorf("a route is a backend string or an object with backend, sleep, wake and offline_motd: %w", err)
 	}
-	*v = RouteValue{Backend: obj.Backend, Options: routes.Options{Sleep: obj.Sleep, Wake: obj.Wake}}
+	*v = RouteValue{Backend: obj.Backend, Options: routes.Options{Sleep: obj.Sleep, Wake: obj.Wake, OfflineMOTD: obj.Offline}}
 	return nil
 }
 

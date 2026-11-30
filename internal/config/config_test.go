@@ -3,6 +3,7 @@ package config
 import (
 	"io"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -58,6 +59,25 @@ func TestParseRejectsInvalid(t *testing.T) {
 	} {
 		if _, err := Parse(args, env(nil), io.Discard); err == nil {
 			t.Errorf("Parse(%v) succeeded", args)
+		}
+	}
+}
+
+func TestOfflineMOTD(t *testing.T) {
+	c, err := Parse(nil, env(map[string]string{"OFFLINE_MOTD": " 💤 Zzz "}), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.OfflineMOTD != "💤 Zzz" {
+		t.Errorf("offline MOTD = %q", c.OfflineMOTD)
+	}
+	// Off by default: only routes with the wake option get one then.
+	if c, err := Parse(nil, env(nil), io.Discard); err != nil || c.OfflineMOTD != "" {
+		t.Errorf("default = %q, %v", c.OfflineMOTD, err)
+	}
+	for _, args := range [][]string{{"--offline-motd", "\xff"}, {"--offline-motd", strings.Repeat("x", 300)}} {
+		if _, err := Parse(args, env(nil), io.Discard); err == nil {
+			t.Errorf("%q accepted", args)
 		}
 	}
 }

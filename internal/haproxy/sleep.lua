@@ -1,17 +1,16 @@
--- Wake: holding players while their server is down (requires HAProxy >= 3.1).
+-- Servers that are not up (requires HAProxy >= 3.1): the offline MOTD and the wake option.
 --
--- Routes with the wake option are listed in the file given as first argument to lua-load, written by obsidian;
--- the runtime command "obsidian wake reload" reads it again. The second argument is "1" when backends expect a
--- PROXY protocol header.
+-- Routes with the wake option or an offline MOTD are listed in the file given as first argument to lua-load,
+-- written by obsidian; the runtime command "obsidian wake reload" reads it again. The second argument is "1" when
+-- backends expect a PROXY protocol header.
 --
 -- For such a route, a connection that finds no player online through the route checks first whether the
 -- server answers a status ping (minecraft_wake, in the backend, so its inspect-delay can cover the hold):
 --   * the server answers: the connection is routed as usual;
---   * server list ping: the minecraft_sleeping service answers it with the route's MOTD (or, after a wake,
---     its message);
---   * login or transfer: a route.wake webhook event is sent, and the connection waits until the server
---     answers, then is routed as usual. When the hold time runs out first, minecraft_sleeping disconnects the
---     player with the route's message.
+--   * server list ping: the minecraft_sleeping service answers it with the route's offline MOTD;
+--   * login or transfer, only with the wake option: a route.wake webhook event is sent, and the connection waits
+--     until the server answers, then is routed as usual. When the hold time runs out first, minecraft_sleeping
+--     disconnects the player with the route's message. Without the wake option, logins are routed as usual.
 --
 -- Data of the client is never consumed before the connection is routed: the actions only peek and sleep. Only
 -- minecraft_sleeping, which replaces the server, reads the client's packets.
@@ -24,9 +23,10 @@ local PROBE_READ_TIMEOUT = 2       -- seconds for the server to answer the statu
 local PROBE_TTL_MS = 5000          -- how long a probe result is reused
 local HOLD_INTERVAL_MS = 1000      -- probes while a login waits
 local WAKE_INTERVAL_MS = 10000     -- at most one route.wake per route in this time
-local WAKING_MS = 5 * 60 * 1000    -- after a wake, the server list shows the message instead of the MOTD
 
-local routes = {} -- route key (hostname or "@default") -> { hold = ms, motd = string, message = string }
+-- route key (hostname or "@default") -> { wake = bool, hold = ms, offline_motd = string or nil, message }; routes
+-- without the wake option have an offline_motd and nothing else.
+local routes = {}
 local state = {}  -- route key -> { up = bool, at = ms of the probe, woken = ms of the last route.wake }
 
 local function now_ms()
@@ -201,18 +201,21 @@ end
 
 -- Actions --------------------------------------------------------------------------------------------------
 
--- In the frontend: marks connections of routes with the wake option, which then reach the backend even when
--- their backend name did not resolve (a stopped server may have no address).
+-- In the frontend: marks the connections minecraft_wake checks: those of routes with the wake option, and server
+-- list pings of routes with an offline MOTD. They reach the backend even when their backend name did not resolve
+-- (a stopped server may have no address); other connections, logins to routes without the wake option included,
+-- are routed (or rejected) as usual.
 core.register_action("minecraft_wake_check", { "tcp-req" }, function(txn)
-    local key = txn:get_var("txn.mc_route")
-    if key ~= nil and routes[key] ~= nil and txn:get_var("txn.mc_legacy") == nil then
-        txn:set_var("txn.mc_wake", true)
+    local w = routes[txn:get_var("txn.mc_route") or ""]
+    if w ~= nil and txn:get_var("txn.mc_legacy") == nil
+        and (w.wake or (w.offline_motd ~= nil and txn:get_var("txn.mc_state") == 1)) then
+        txn:set_var("txn.mc_offline", true)
     end
     return act.CONTINUE
 end, 0)
 
--- In the backend, for connections marked by minecraft_wake_check. txn.mc_players is the number of players
--- online through the route; with players online the server is up and nothing is checked.
+-- In the backend, for connections marked by minecraft_wake_check (txn.mc_offline). txn.mc_players is the number
+-- of players online through the route; with players online the server is up and nothing is checked.
 core.register_action("minecraft_wake", { "tcp-req" }, function(txn)
     local key = txn:get_var("txn.mc_route")
     local w = routes[key]
@@ -224,9 +227,13 @@ core.register_action("minecraft_wake", { "tcp-req" }, function(txn)
         return act.CONTINUE
     end
 
-    local waking = st.woken ~= nil and now_ms() - st.woken < WAKING_MS
     if txn:get_var("txn.mc_state") == 1 then
-        txn:set_var("txn.mc_sleep", waking and w.message or w.motd)
+        if w.offline_motd ~= nil then
+            txn:set_var("txn.mc_sleep", w.offline_motd)
+        end
+        return act.CONTINUE
+    end
+    if not w.wake then
         return act.CONTINUE
     end
 

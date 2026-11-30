@@ -89,8 +89,9 @@ const (
 	// KeyWake, set to "true", enables the wake option with its defaults; the wake-* keys enable it too.
 	KeyWake        = "wake"
 	KeyWakeHold    = "wake-hold"
-	KeyWakeMOTD    = "wake-motd"
 	KeyWakeMessage = "wake-message"
+	// KeyOfflineMOTD sets the routes' offline_motd option, with or without wake.
+	KeyOfflineMOTD = "offline-motd"
 )
 
 // DNS label: also used for provider names, so they are safe in logs, metrics labels and the API.

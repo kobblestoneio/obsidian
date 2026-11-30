@@ -2,6 +2,7 @@ package sleep
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"fmt"
 	"log/slog"
@@ -15,36 +16,56 @@ import (
 	"github.com/kobblestoneio/obsidian/internal/webhooks"
 )
 
-// RenderWakeLua renders the routes with the wake option as the Lua table sleep.lua loads, keyed by route key
-// (hostname or "@default"). Texts are written as Lua string literals, so configuration cannot inject code.
+// RenderWakeLua renders the routes sleep.lua acts on as the Lua table it loads, keyed by route key (hostname or
+// "@default"): routes with the wake option, and routes with an offline MOTD. Texts are written as Lua string
+// literals, so configuration cannot inject code.
 //
-// Holds are capped at maxHold (when not 0): HAProxy's client timeout (--idle-timeout) also runs while a login
-// waits, and tcp-request rules cannot change it.
-func RenderWakeLua(t *routes.Table, maxHold time.Duration) []byte {
+// A route's offline MOTD is its own, else the instance's (WakeDefaults.OfflineMOTD, --offline-motd); routes with
+// the wake option fall back to routes.DefaultOfflineMOTD, others without one are left out. Holds are capped at
+// MaxHold (when not 0): HAProxy's client timeout (--idle-timeout) also runs while a login waits, and tcp-request
+// rules cannot change it.
+func RenderWakeLua(t *routes.Table, d WakeDefaults) []byte {
 	all, fallback := t.Snapshot()
 	opts, defOpts := t.Options()
-	wake := map[string]*routes.Wake{}
-	for host, o := range opts {
-		if _, ok := all[host]; ok && o.Wake != nil {
-			wake[host] = o.Wake
-		}
+	entries := map[string]routes.Options{}
+	for host := range all {
+		entries[host] = opts[host]
 	}
-	if fallback != "" && defOpts.Wake != nil {
-		wake[haproxy.DefaultRouteKey] = defOpts.Wake
+	if fallback != "" {
+		entries[haproxy.DefaultRouteKey] = defOpts
 	}
 	var b strings.Builder
 	b.WriteString("-- Written by obsidian; read by sleep.lua (\"obsidian wake reload\").\nreturn {\n  routes = {\n")
-	for _, key := range slices.Sorted(maps.Keys(wake)) {
-		w := wake[key]
-		hold := time.Duration(w.Hold)
-		if maxHold > 0 && hold > maxHold {
-			hold = maxHold
+	for _, key := range slices.Sorted(maps.Keys(entries)) {
+		o := entries[key]
+		motd := cmp.Or(o.OfflineMOTD, d.OfflineMOTD)
+		w := o.Wake
+		if w == nil {
+			if motd != "" {
+				fmt.Fprintf(&b, "    [%s] = { wake = false, offline_motd = %s },\n", webhooks.LuaString(key),
+					webhooks.LuaString(motd))
+			}
+			continue
 		}
-		fmt.Fprintf(&b, "    [%s] = { hold = %d, motd = %s, message = %s },\n", webhooks.LuaString(key),
-			hold.Milliseconds(), webhooks.LuaString(w.MOTD), webhooks.LuaString(w.Message))
+		hold := time.Duration(w.Hold)
+		if d.MaxHold > 0 && hold > d.MaxHold {
+			hold = d.MaxHold
+		}
+		fmt.Fprintf(&b, "    [%s] = { wake = true, hold = %d, offline_motd = %s, message = %s },\n",
+			webhooks.LuaString(key), hold.Milliseconds(),
+			webhooks.LuaString(cmp.Or(motd, routes.DefaultOfflineMOTD)),
+			webhooks.LuaString(cmp.Or(w.Message, routes.DefaultMessage)))
 	}
 	b.WriteString("  },\n}\n")
 	return []byte(b.String())
+}
+
+// WakeDefaults are the instance's settings for routes that leave them out.
+type WakeDefaults struct {
+	// OfflineMOTD is --offline-motd; empty gives only routes with the wake option an offline MOTD.
+	OfflineMOTD string
+	// MaxHold caps the routes' hold times; 0 means no cap.
+	MaxHold time.Duration
 }
 
 // Executor runs a command on HAProxy's runtime socket.
@@ -54,12 +75,11 @@ type Executor interface {
 
 // WakeSync writes the wake configuration and makes HAProxy read it again whenever it changes.
 type WakeSync struct {
-	Table   *routes.Table
-	Path    string // haproxy.Files.WakeConf
-	Runtime Executor
-	Log     *slog.Logger
-	// MaxHold caps the routes' hold times; see RenderWakeLua.
-	MaxHold time.Duration
+	Table    *routes.Table
+	Path     string // haproxy.Files.WakeConf
+	Runtime  Executor
+	Log      *slog.Logger
+	Defaults WakeDefaults
 
 	changed <-chan struct{}
 	written []byte
@@ -69,7 +89,7 @@ type WakeSync struct {
 // starts, and before Run.
 func (s *WakeSync) WriteConfig() error {
 	s.changed = s.Table.Watch()
-	conf := RenderWakeLua(s.Table, s.MaxHold)
+	conf := RenderWakeLua(s.Table, s.Defaults)
 	if err := haproxy.WriteFileAtomic(s.Path, conf); err != nil {
 		return err
 	}
@@ -100,7 +120,7 @@ func (s *WakeSync) Run(ctx context.Context) {
 }
 
 func (s *WakeSync) apply(ctx context.Context) error {
-	conf := RenderWakeLua(s.Table, s.MaxHold)
+	conf := RenderWakeLua(s.Table, s.Defaults)
 	if bytes.Equal(conf, s.written) {
 		return nil
 	}

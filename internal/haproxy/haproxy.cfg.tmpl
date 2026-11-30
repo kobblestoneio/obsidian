@@ -64,9 +64,9 @@ frontend minecraft
     tcp-request content lua.minecraft_dns_before {{ .DNSHold.Milliseconds }} if { var(txn.mc_name) -m found }
     tcp-request content do-resolve(txn.mc_ip,dns,{{ .DNSFamily }}) var(txn.mc_name) if { var(txn.mc_name) -m found } !{ var(txn.mc_dns_stale) -m found }
     tcp-request content lua.minecraft_dns_after {{ .DNSStale.Milliseconds }} if { var(txn.mc_name) -m found } !{ var(txn.mc_dns_stale) -m found }
-    # Routes with the wake option go on without an address: their server may be stopped (sleep.lua).
+    # Connections sleep.lua checks (wake option, offline MOTD) go on without an address: their server may be stopped.
     tcp-request content lua.minecraft_wake_check
-    tcp-request content reject unless { var(txn.mc_ip) -m found } or { var(txn.mc_wake) -m found }
+    tcp-request content reject unless { var(txn.mc_ip) -m found } or { var(txn.mc_offline) -m found }
     tcp-request content set-dst var(txn.mc_ip) if { var(txn.mc_ip) -m found }
     tcp-request content set-dst-port var(txn.mc_dst),field(3,/)
     tcp-request content track-sc0 var(txn.mc_route)
@@ -93,8 +93,8 @@ backend be_minecraft
     # the backend's own inspect-delay covers the longest hold. Connections it can't route are answered by
     # minecraft_sleeping.
     tcp-request inspect-delay {{ duration .WakeInspectDelay }}
-    tcp-request content set-var(txn.mc_players) var(txn.mc_route),table_conn_cur({{ .PlayersTable }}) if { var(txn.mc_wake) -m found }
-    tcp-request content lua.minecraft_wake if { var(txn.mc_wake) -m found }
+    tcp-request content set-var(txn.mc_players) var(txn.mc_route),table_conn_cur({{ .PlayersTable }}) if { var(txn.mc_offline) -m found }
+    tcp-request content lua.minecraft_wake if { var(txn.mc_offline) -m found }
     tcp-request content use-service lua.minecraft_sleeping if { var(txn.mc_sleep) -m found }
     # Players online per route: logins and transfers that go on to their server. obsidian reads it ("show table
     # {{ .PlayersTable }}") for the sleep option.

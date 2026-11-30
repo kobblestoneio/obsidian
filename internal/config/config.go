@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/kobblestoneio/obsidian/internal/routes"
 )
 
 type Config struct {
@@ -54,6 +56,10 @@ type Config struct {
 	DNSFamily  string
 	DNSHold    time.Duration
 	DNSStale   time.Duration
+
+	// OfflineMOTD is the server list text of routes whose server is not up, for routes that set none themselves;
+	// empty means only routes with the wake option get one (routes.DefaultOfflineMOTD).
+	OfflineMOTD string
 
 	HAProxyBin string
 	RunDir     string
@@ -117,6 +123,8 @@ func Parse(args []string, getenv func(string) string, output io.Writer) (*Config
 	fs.Var((*durationValue)(&c.DNSHold), "dns-hold", "How long a DNS answer for a backend name is cached")
 	fs.Var((*durationValue)(&c.DNSStale), "dns-stale", "How long the last DNS answer is still used while resolution fails")
 
+	fs.StringVar(&c.OfflineMOTD, "offline-motd", "", "Server list text while a route's server is not up (down or starting), for routes that set none; empty: only routes with the wake option show one")
+
 	fs.StringVar(&c.HAProxyBin, "haproxy-bin", "haproxy", "HAProxy executable")
 	fs.StringVar(&c.RunDir, "run-dir", "/run/obsidian", "Directory for the generated configuration and sockets")
 	fs.BoolVar(&c.Debug, "debug", false, "Verbose logging")
@@ -160,6 +168,10 @@ func Parse(args []string, getenv func(string) string, output io.Writer) (*Config
 	}
 	if c.Port < 1 || c.Port > 65535 {
 		return nil, fmt.Errorf("invalid port %d", c.Port)
+	}
+	c.OfflineMOTD = strings.TrimSpace(c.OfflineMOTD)
+	if err := routes.ValidateText("offline-motd", c.OfflineMOTD); err != nil {
+		return nil, err
 	}
 	return c, nil
 }

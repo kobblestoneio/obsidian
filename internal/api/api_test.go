@@ -335,7 +335,7 @@ func TestV1RouteOptions(t *testing.T) {
 		t.Fatalf("PUT = %d %s", rec.Code, rec.Body)
 	}
 	got := decode[Route](t, rec)
-	if got.Wake == nil || got.Wake.Hold != routes.Duration(10*time.Second) || got.Wake.MOTD != routes.DefaultMOTD || got.Sleep == nil {
+	if got.Wake == nil || got.Wake.Hold != routes.Duration(10*time.Second) || got.OfflineMOTD != "" || got.Sleep == nil {
 		t.Errorf("PUT response = %+v", got)
 	}
 	if got.Status.Players == nil || *got.Status.Players != 2 {
