@@ -56,7 +56,7 @@ docker run -p 25565:25565 -p 8080:8080 ghcr.io/kobblestoneio/obsidian:latest \
   --api-binding :8080
 ```
 
-Use a version tag such as `ghcr.io/kobblestoneio/obsidian:0.2.0` instead of `latest` to stay on a release.
+Use a version tag such as `ghcr.io/kobblestoneio/obsidian:0.3.0` instead of `latest` to stay on a release.
 
 Point the hostnames' DNS records at the machine running Obsidian, and players can join with
 `srv1.example.com` or `srv2.example.com`.
